@@ -1,9 +1,7 @@
 """The core viewer's layers from the v2 candidate store (`stainid.candidates`), read only: every candidate with its call
 (accepted and rejected, every stain), its exact outline, the AT8 threads as saved (never traced again) and the stained
-regions no candidate covers.
-
-Which detection the viewer shows is the project setting `v2.viewer`: "auto" (the default: the v2 store where it has the
-core image, else the current outputs), "v2" or "current".
+regions no candidate covers. A core image the store does not have has nothing to show yet: the first detection's
+outputs are never read.
 """
 from __future__ import annotations
 
@@ -17,14 +15,8 @@ COLUMNS = ["candidate_id", "x_core", "y_core", "radius_px", "area_um2", "probabi
            "m_from_ring", "outline", "sam_outline", "sam_status", "outline_default", "sam_area_um2"]
 
 
-def setting(project) -> str:
-    return str((project.config.get("v2") or {}).get("viewer", "auto"))
-
-
 def available(project, core_id: str, stain: str) -> bool:
-    """Whether the viewer shows the v2 store for this core image."""
-    if setting(project) == "current":
-        return False
+    """Whether the v2 store has this core image (else detection has not run on it)."""
     return candidates.path(project, stain, core_id, "candidates").exists()
 
 

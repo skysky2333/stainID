@@ -176,6 +176,7 @@ def test_a_field_read_alone_equals_the_whole_core_read_and_filtered(project, par
         assert candidate_store.path(project.project, "6E10", CORE).suffix == ".parquet"
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.with_name(f"{CORE}.parquet").unlink(missing_ok=True)  # the test project's own store, which would be read first
         frame.to_csv(target, index=False, compression="gzip")  # the store as text, without pyarrow
     tile = project.tile(TILE)
     for level in (None, 1.0):

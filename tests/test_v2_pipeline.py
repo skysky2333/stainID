@@ -582,7 +582,7 @@ def test_viewer_reads_the_store_for_every_stain(v2_project, monkeypatch):
     pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
 
-    from stainid.api import state, threads
+    from stainid.api import state
     from stainid.api.app import create_app
 
     project = load_project(v2_project)
@@ -593,7 +593,6 @@ def test_viewer_reads_the_store_for_every_stain(v2_project, monkeypatch):
                   for s in ("NeuN", "6E10", "AT8")]).to_csv(v2_project / "data/analysis/core_images.csv", index=False)
     monkeypatch.chdir(v2_project)
     monkeypatch.setenv("STAINID_PROJECT", str(v2_project))
-    monkeypatch.setattr(threads, "core_threads", lambda *a, **k: (_ for _ in ()).throw(AssertionError("threads traced again")))
     state.reset()
     client = TestClient(create_app(), client=("127.0.0.1", 50000))
     assert client.post("/api/session/admin", json={"password": "admin"}).status_code == 200

@@ -44,8 +44,8 @@ interface ThreadTotals { length_mm: number; skeleton_px: number }
 interface CoreObjects {
   status: 'done' | 'partial' | 'not_run'; tiles_done: number; tiles_total: number; columns: string[]; rows: (string | number | null)[][]
   tiles: number[][]; outlines: boolean; threads: ThreadTotals | null
-  /** "v2": the candidate store (every candidate with its call and outline); "current": the detection steps' outputs */
-  source?: 'v2' | 'current'; unproposed?: number | null
+  /** "v2": the candidate store (every candidate with its call and outline), the one source of detection's objects */
+  source?: 'v2'; unproposed?: number | null
   /** the outline the stain draws first (v2): what Tab switches from */
   outline_default?: 'sam' | 'stain'
 }

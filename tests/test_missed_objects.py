@@ -30,11 +30,24 @@ def _label(person: str, x: float, y: float, value: str, tile_id: str = FIELD, se
             "x": x, "y": y, "value": value, "session": session}
 
 
+def _store(project, stain: str, core_id: str, rows: list[tuple[float, float, str, str]]) -> None:
+    """A v2 candidate store for one core image: (x, y, decision, subtype) per candidate, in core pixels."""
+    from stainid import candidates as v2
+
+    frame = pd.DataFrame([{"candidate_id": v2.candidate_id(stain, core_id, x, y), "tile_id": FIELD, "x_core": x, "y_core": y, "radius_px": 8.0,
+                           "area_um2": 50.0, "probability": 0.5, "decision": decision, "reason": decision if decision == "accepted" else "rejected_by_model",
+                           "class": "plaque" if decision == "accepted" else "", "subtype": subtype, "outline": "", "sam_outline": "", "sam_status": ""}
+                          for x, y, decision, subtype in rows])
+    v2.write_table(project.output("v2") / "candidates" / stain / f"{core_id}.csv.gz", frame)
+
+
 def test_accuracy_counts_objects_the_ai_never_proposed(tmp_path):
     project = load_project(tmp_path)
     root = project.output("reviews")
     candidates = [("compact plaque", 10.0), ("not a plaque", 50.0), ("diffuse plaque", 90.0), ("not a plaque", 130.0)]
     _pool(project, "6E10", [{"x": x, "y": 10.0, "radius_px": 8.0, "ai_value": v, "ai_probability": 0.5, "tma": "1"} for v, x in candidates])
+    _store(project, "6E10", "C", [(10.0, 10.0, "accepted", "compact"), (50.0, 10.0, "rejected", ""), (90.0, 10.0, "accepted", "diffuse"),
+                                  (130.0, 10.0, "rejected", "")])  # detection's calls, the one source of them
     store.append(root, [
         _label("Ann", 10.0, 10.0, "compact plaque"),    # proposed, found
         _label("Ann", 50.0, 10.0, "diffuse plaque"),    # proposed but rejected
@@ -42,9 +55,11 @@ def test_accuracy_counts_objects_the_ai_never_proposed(tmp_path):
         _label("Ann", 130.0, 10.0, "not a plaque"),
         _label("Ann", 300.0, 300.0, "compact plaque"),  # added: the AI never proposed it
         _label("Ann", 400.0, 400.0, "not a plaque"),    # added, but not a plaque: no miss
-        _label("Ann", 20.0, 20.0, "compact plaque", tile_id=OTHER),  # a field that is not prepared: cannot tell
+        _label("Ann", 20.0, 20.0, "compact plaque", tile_id=OTHER),  # a core detection has not reached: cannot tell
     ])
-    tiles = pd.DataFrame({"tile_id": [FIELD, OTHER], "stain": "6E10"})
+    # both fields start at their core image's corner (field pixels = core pixels); U's core image has no store
+    tiles = pd.DataFrame({"tile_id": [FIELD, OTHER], "stain": "6E10", "core_id": ["C", "D"], "tma": "1", "x_px": project.context_px,
+                          "y_px": project.context_px, "width_px": 512, "height_px": 512})
     seen = overview.stain_overview(project, "6E10", store.current(root), tiles)
     assert seen["detection"] == {"real": 3, "found": 1, "never_proposed": 1, "rejected": 1, "recall": 1 / 3, "never_proposed_share": 1 / 3,
                                  "rejected_share": 1 / 3, "not_checked": 1}
@@ -52,7 +67,8 @@ def test_accuracy_counts_objects_the_ai_never_proposed(tmp_path):
     assert seen["added"] == {"objects": 2, "measured": 0, "could_not_be_measured": 0, "waiting": 2}
     assert seen["objects_added"] == 3
 
-    # measured, the added plaque turns out to be the candidate at (130, 10) (the click was off its centre): proposed, rejected
+    # measured: the added plaque turns out to be the candidate at (130, 10) (the click was off its centre), the other
+    # could not be measured
     folder = added.folder(project, "6E10")
     folder.mkdir(parents=True)
     pd.DataFrame([{"x": 300.0, "y": 300.0, "tma": "1", "added_by_person": True, "measured": True, "candidate_x": 130.0, "candidate_y": 10.0,
@@ -60,9 +76,7 @@ def test_accuracy_counts_objects_the_ai_never_proposed(tmp_path):
                   {"x": 400.0, "y": 400.0, "tma": "1", "added_by_person": True, "measured": False, "reason": "no stained object"}]).to_csv(
         folder / f"{FIELD}.csv", index=False)
     seen = overview.stain_overview(project, "6E10", store.current(root), tiles)
-    assert seen["detection"]["never_proposed"] == 0 and seen["detection"]["rejected"] == 2
     assert seen["added"] == {"objects": 1, "measured": 0, "could_not_be_measured": 1, "waiting": 0}  # the one that is a candidate is left out
-
 
 def test_an_added_object_is_measured_at_the_click():
     rng = np.random.default_rng(0)

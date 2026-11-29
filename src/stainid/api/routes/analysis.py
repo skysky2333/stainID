@@ -116,9 +116,15 @@ def tables_root() -> Path:
     return get_state().project.output("tables")
 
 
+def _superseded(base: Path, name: str) -> bool:
+    """A main table of the first detection (`TABLES` outside v2/measures) where the staged detection has made its own:
+    never listed nor read, so the page always shows the latest results."""
+    return name in TABLES and "/" not in name and (base / V2_MEASURES / "results_donor_region.csv").exists()
+
+
 def resolve(name: str) -> Path:
     path = (tables_root() / name).resolve()
-    if tables_root().resolve() not in path.parents or path.suffix != ".csv" or not path.exists():
+    if tables_root().resolve() not in path.parents or path.suffix != ".csv" or not path.exists() or _superseded(tables_root(), name):
         raise HTTPException(404, name)
     return path
 
@@ -216,14 +222,13 @@ def tables() -> list[dict]:
     base = tables_root()
     project = get_state().project
     out = []
-    staged = (base / V2_MEASURES / "results_donor_region.csv").exists()
     for path in _folder(base / V2_MEASURES)[0] + _folder(base)[0] + sorted(_csv_tree(base / "biology")):
+        name = str(path.relative_to(base))
+        if _superseded(base, name):  # the staged detection made the main tables: the first detection's are not shown
+            continue
         stamp = _stamp(path)
         header = _header(path, stamp)
-        name = str(path.relative_to(base))
         title, description = TABLES.get(name, (name, ""))
-        if staged and name in TABLES and "/" not in name:  # the staged detection made the main tables: these are the first detection's
-            title, description = f"{title} (legacy v1)", f"The first detection's results (legacy v1). {description}"
         out.append({"name": name, "title": title, "description": description, "main": name in TABLES, "path": project.relative(path),
                     "columns": len(header), "size_kb": round(stamp[1] / 1024, 1), "modified": stamp[0] / 1e9,
                     "donor_region": "sample_region_id" in header, "contrasts": "std_effect" in header or "effect_sd" in header})

@@ -30,10 +30,8 @@ import pandas as pd
 
 from stainid.imageset.annotations import CONSENSUS, MATCH_UM, folder, imported
 from stainid.labels import vocabulary as vocab
-from stainid.labels.tasks import ai_value, positive
-from stainid.outputs import objects as pipeline_objects
+from stainid.labels.tasks import positive
 from stainid.project import Project
-from stainid.sampling.tiles import table
 from stainid.tables import write_records, write_text_atomic
 
 COLUMNS = ["stain", "rater", "kind", "class", "images", "marks", "found", "missed", "ai_objects", "ai_unmarked", "precision", "recall", "f1",
@@ -109,25 +107,9 @@ def text_column(frame: pd.DataFrame, column: str) -> np.ndarray:
 
 def detections(project: Project, stain: str, core_ids: set[str]) -> pd.DataFrame:
     """The AI's objects of these cores in core-image pixels, with whether each was accepted and its class: the v2
-    detection's calls where it has run (`v2_detections`), else the published v1 detections."""
+    detection's calls (`v2_detections`); none before the v2 detection has run."""
     found = v2_detections(project, stain, core_ids)
-    if found is not None:
-        return found
-    tiles = table(project.analysis_tiles())
-    tiles = tiles[(tiles.stain == stain) & tiles.core_id.isin(core_ids)]
-    found = pipeline_objects(project, tiles, stain) if len(tiles) else pd.DataFrame()
-    if found.empty:
-        return pd.DataFrame(columns=DETECTION_COLUMNS)
-    origin = tiles.drop_duplicates("tile_id").set_index("tile_id")
-    ox = (origin.x_px - project.context_px).clip(lower=0)
-    oy = (origin.y_px - project.context_px).clip(lower=0)
-    mature = found["mature"] if "mature" in found else pd.Series(True, index=found.index)
-    values = [ai_value(stain, c, bool(m) if pd.notna(m) else True) for c, m in zip(found.model_class, mature)]
-    return pd.DataFrame({"core_id": origin.core_id.reindex(found.tile_id).to_numpy(), "tile_id": found.tile_id,
-                         "cx": found.x.to_numpy(float) + ox.reindex(found.tile_id).to_numpy(), "cy": found.y.to_numpy(float) + oy.reindex(found.tile_id).to_numpy(),
-                         "radius_px": found.radius_px.to_numpy(float), "value": values, "accepted": [positive(stain, v) for v in values],
-                         "probability": pd.to_numeric(found.probability, errors="coerce").to_numpy(), "model_class": found.model_class.astype(str).to_numpy()})
-
+    return found if found is not None else pd.DataFrame(columns=DETECTION_COLUMNS)
 
 def _kind(stain: str, value: str) -> str:
     """A class (a rater's, through the class map, or the AI's) as "identity/subtype" ("identity" without a type), so the

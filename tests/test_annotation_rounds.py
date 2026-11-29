@@ -265,6 +265,11 @@ def test_a_store_can_be_made_from_the_pool_for_trying_the_rounds(rounds_project)
     folder.mkdir(parents=True)
     pd.DataFrame({"x": [200.0, 250.0], "y": [200.0, 220.0], "radius_px": 9.0, "ai_value": ["compact plaque", "not a plaque"],
                   "ai_probability": [0.8, 0.2], "tma": "1", "complete": True}).to_csv(folder / f"{TILE}.csv", index=False)
+    real = candidate_store.read_core(project, "6E10", "LIP-1_B-2")
+    assert candidate_store.from_pool(project, "6E10", known_tiles(project)) == {}  # the v2 detection's own store is never replaced
+    assert candidate_store.read_core(project, "6E10", "LIP-1_B-2").equals(real)
+    for suffix in (".parquet", ".csv.gz"):  # a core the v2 detection has not reached
+        (candidate_store.folder(project, "6E10") / f"LIP-1_B-2{suffix}").unlink(missing_ok=True)
     written = candidate_store.from_pool(project, "6E10", known_tiles(project))
     assert written == {"LIP-1_B-2": 2}
     frame = candidate_store.read_core(project, "6E10", "LIP-1_B-2")

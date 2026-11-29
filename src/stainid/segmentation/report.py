@@ -28,7 +28,7 @@ from stainid.labels import outline, sessions, store
 from stainid.labels import vocabulary as vocab
 from stainid.labels.tasks import STAINS
 from stainid.project import Project
-from stainid.sampling.tiles import known_tile_rows, table
+from stainid.sampling.tiles import known_tile_rows
 from stainid.segmentation import proposals, scoring
 from stainid.tables import write_records, write_text_atomic
 
@@ -150,7 +150,7 @@ def _disk_layer(shape: tuple[int, int], found: pd.DataFrame) -> np.ndarray:
     return layer
 
 
-def score_field(project: Project, tile: dict, core_tiles: pd.DataFrame, rows: pd.DataFrame) -> tuple[list[dict], list[dict], dict] | None:
+def score_field(project: Project, tile: dict, rows: pd.DataFrame) -> tuple[list[dict], list[dict], dict] | None:
     """One field outlined by one person: a row per object, a row per counted object, and the field's summary."""
     saved = proposals.load(project, tile["stain"], tile["tile_id"])
     if saved is None:
@@ -159,7 +159,7 @@ def score_field(project: Project, tile: dict, core_tiles: pd.DataFrame, rows: pd
     shape = layers.shape[1:]
     box = saved["box"]
     px = float(saved["pixel_size_um"])
-    found = proposals.detections(project, tile, core_tiles, shape)
+    found = proposals.detections(project, tile, shape)
     chosen, unexplained = proposals.counted(saved, found)
     keys = list(zip(saved["layer"].astype(int).tolist(), saved["label"].astype(int).tolist()))
     if len(unexplained):
@@ -174,7 +174,7 @@ def score_field(project: Project, tile: dict, core_tiles: pd.DataFrame, rows: pd
     counted_columns = chosen + list(range(len(keys), len(keys) + len(extra)))
     proposed = scoring.score_set(truths, candidates, inter, all_columns)
     detected = scoring.score_set(truths, candidates, inter, counted_columns)
-    sam = proposals.outlines(project, tile)
+    sam = proposals.outlines(project, tile, tuple(shape))
     sam_iou = np.zeros(len(truths))
     if sam is not None and sam.shape == tuple(shape) and sam.any():
         sam_set = scoring.Candidates(sam[None].astype(np.uint32), [(0, int(v)) for v in np.unique(sam[sam > 0])])
@@ -277,7 +277,7 @@ def _histogram(values: pd.Series) -> list[int]:
     return np.histogram(values.clip(0, 1), bins=np.linspace(0, 1, 11))[0].astype(int).tolist() if len(values) else [0] * 10
 
 
-def _score_fields(project: Project, truth: Truth, tiles: dict, analysis: pd.DataFrame, entry: dict, rows: dict[str, list]) -> None:
+def _score_fields(project: Project, truth: Truth, tiles: dict, entry: dict, rows: dict[str, list]) -> None:
     """Score every field of one session's outlines into `rows` (objects, counted, fields) and count into `entry`."""
     stain, name = truth.meta["stain"], truth.meta["name"]
     density = truth.meta.get("benchmark", {}).get("density", {})
@@ -285,10 +285,9 @@ def _score_fields(project: Project, truth: Truth, tiles: dict, analysis: pd.Data
         if tile_id not in tiles:
             continue
         tile = tiles[tile_id]
-        core_tiles = analysis[(analysis.core_id == tile["core_id"]) & (analysis.stain == stain)] if not analysis.empty else analysis
         entry["fields_complete"] += 1
         for person, objects_of in people.items():
-            result = score_field(project, tile, core_tiles, objects_of)
+            result = score_field(project, tile, objects_of)
             if result is None:
                 entry["waiting"] += 1
                 continue
@@ -332,7 +331,6 @@ def _frame(rows: list[dict], columns: list[str]) -> pd.DataFrame:
 def score(project: Project, truths: list[Truth], failed: list[str] | None = None) -> dict:
     """Score every complete field of these outlines (checks and imported raters) and write the report and tables."""
     tiles = known_tile_rows(project)
-    analysis = table(project.analysis_tiles())
     rows: dict[str, list] = {"objects": [], "counted": [], "fields": []}
     stains: dict[str, dict] = {}
     raters: list[tuple[dict, dict]] = []
@@ -342,7 +340,7 @@ def score(project: Project, truths: list[Truth], failed: list[str] | None = None
         entry = new if truth.imported else stains.setdefault(meta["stain"], new)
         entry["sessions"].append({"name": meta["name"], "title": meta.get("title", meta["name"])})
         entry["fields_total"] += len(truth.todo)
-        _score_fields(project, truth, tiles, analysis, entry, rows)
+        _score_fields(project, truth, tiles, entry, rows)
         if truth.imported:
             raters.append((meta, entry))
     objects, counted, fields = (_frame(rows[k], c) for k, c in (("objects", OBJECT_COLUMNS), ("counted", COUNTED_COLUMNS), ("fields", FIELD_COLUMNS)))

@@ -1,5 +1,5 @@
-"""The Cores grid and a core's own page say the same about detection: the store the page shows answers first, and leftovers
-of an older run do not make a core look part-way."""
+"""The Cores grid and a core's own page say the same about detection, from the v2 store only: outputs of the first
+detection are never read, so a core without the store reads as not run even where they exist."""
 from __future__ import annotations
 
 import pandas as pd
@@ -29,7 +29,7 @@ def client(synthetic_project, monkeypatch):
 
 
 def _two_tiles(root) -> None:
-    """NeuN with two tiles, of which an older run finished one: the old outputs say part-way."""
+    """NeuN with two tiles, of which the first detection finished one (outputs the app no longer reads)."""
     path = root / "data" / "analysis" / "cohort_whole_core_tiles.csv"
     tiles = pd.read_csv(path)
     second = tiles[tiles.stain == "NeuN"].assign(tile_id=f"{CORE}_NeuN_W0002", x_px=812)
@@ -54,9 +54,10 @@ def _grid(client, stain: str) -> dict:
 def test_the_grid_and_the_core_s_page_agree_when_the_store_has_the_core(client, synthetic_project):
     _two_tiles(synthetic_project)
     state.reset()
-    assert _grid(client, "NeuN")["detection"] == "partial"  # no store: the older outputs, on the grid and on the page
+    assert _grid(client, "NeuN")["detection"] == "not_run"  # no store: the first detection's outputs are not read
     page = client.get(f"/api/cores/{CORE}/NeuN/objects").json()
-    assert (page["status"], page["tiles_done"], page["tiles_total"]) == ("partial", 1, 2)
+    assert (page["status"], page["tiles_done"], page["tiles_total"], page["rows"]) == ("not_run", 0, 2, [])
+    assert client.get(f"/api/cores/{CORE}/NeuN/outlines").json()["status"] == "not_made"
 
     _in_the_store(synthetic_project, "NeuN")
     state.reset()
@@ -74,9 +75,11 @@ def test_the_store_answers_for_every_stain_and_a_core_without_it_still_reads_as_
     assert client.get(f"/api/cores/{CORE}/AT8/objects").json()["status"] == "done"
 
 
-def test_the_setting_that_shows_the_older_outputs_keeps_the_grid_on_them_too(client, synthetic_project):
+def test_an_old_viewer_setting_no_longer_hides_the_store(client, synthetic_project):
     _in_the_store(synthetic_project, "AT8")
-    (synthetic_project / "stainid.yaml").write_text("name: synthetic\nv2:\n  viewer: current\n")
+    (synthetic_project / "stainid.yaml").write_text("name: synthetic\nv2:\n  viewer: current\n")  # once showed the first detection
     state.reset()
-    assert _grid(client, "AT8")["detection"] == "not_run"
-    assert client.get(f"/api/cores/{CORE}/AT8/objects").json()["status"] == "not_run"
+    assert _grid(client, "AT8")["detection"] == "done"
+    assert client.get(f"/api/cores/{CORE}/AT8/objects").json()["status"] == "done"
+    threads = client.get(f"/api/cores/{CORE}/AT8/threads").json()
+    assert threads["status"] == "not_run" and threads["rows"] == []  # no saved threads for this core: nothing traced again

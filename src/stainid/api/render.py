@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import io
-import json
 import threading
 import time
 from contextlib import contextmanager
@@ -18,7 +17,6 @@ from stainid.api.state import ProjectState
 from stainid.imaging.color import rgb_to_hed
 from stainid.imaging.core_images import open_image
 from stainid.imaging.tissue import core_tissue_darkness, field_tissue_mask, fold_mask, linear_artifact_mask
-from stainid.tables import read_csv
 from stainid.v2.params import linear_contrast
 
 Image.MAX_IMAGE_PIXELS = None
@@ -277,30 +275,3 @@ def thread_overlay(state: ProjectState, tile_id: str) -> Path:
         _rgba_png(cv2.dilate(skeleton.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool), palette.overlay("threads"), 235, target)
     disk_cache.used(target)
     return target
-
-
-def mask_outlines(state: ProjectState, tile_id: str) -> list[dict]:
-    """SAM object outlines as simplified polygons in field-crop coordinates."""
-    tile = state.tile(tile_id)
-    target = state.cache_dir("outlines") / f"{tile_id}.json"
-    try:
-        out = json.loads(target.read_text())
-        disk_cache.used(target)
-        return out
-    except FileNotFoundError:
-        pass
-    labels_path = state.project.output("masks") / tile["stain"] / "labels" / f"{tile_id}.npz"
-    if not labels_path.exists():
-        return []
-    labels = np.load(labels_path)["labels"]
-    parts = state.project.output("masks") / tile["stain"] / "parts" / f"{tile['core_id']}_{tile['stain']}_objects.csv"
-    meta = {int(r["label"]): r for r in read_csv(parts) if r.get("tile_id") == tile_id and r.get("mask_status") == "ok" and r.get("label")} if parts.exists() else {}
-    out = []
-    for label in np.unique(labels[labels > 0]):
-        contours, _ = cv2.findContours((labels == label).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        contour = cv2.approxPolyDP(max(contours, key=cv2.contourArea), 1.0, True)[:, 0, :]
-        row = meta.get(int(label), {})
-        out.append({"label": int(label), "points": contour.tolist(), "area_um2": float(row.get("area_um2") or "nan"),
-                    "circularity": float(row.get("circularity") or "nan"), "seed_source": row.get("seed_source", "")})
-    disk_cache.write(target, json.dumps(out).encode())
-    return out

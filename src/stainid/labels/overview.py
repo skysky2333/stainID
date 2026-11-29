@@ -4,9 +4,8 @@ How the AI compares is measured on every real object people labelled (`detection
 detection step proposed. Detection's calls come from the v2 candidate store only (`candidate_store.calls_of`, the one
 source of detection's calls, as the Cores view and `labels.compare` read them): a real object no candidate is about
 (`decisions.consensus` keys objects by candidate, old labels matched by position) on a core the store has is one the AI
-never proposed, a missed object like one it proposed but rejected. Only for cores the store does not have (a project
-from before the v2 detection) is the older candidate pool read (`_legacy`). The older figure, among proposed objects
-only (`ai`), is kept for comparison.
+never proposed, a missed object like one it proposed but rejected. On cores the store does not have, detection has
+not run: those objects have no call. The older figure, among proposed objects only (`ai`), is kept for comparison.
 """
 from __future__ import annotations
 
@@ -28,23 +27,18 @@ _CACHE: dict[tuple, tuple[tuple, dict]] = {}
 _MAKING: dict[tuple, threading.Lock] = {}  # one count at a time per project and stain (the warm-up and a page share it)
 _MAKING_LOCK = threading.Lock()
 SPLIT = "people disagree"  # an object people labelled differently, as many for one class as for another
+VERSION = 2  # how the counts are made; a saved overview of another version is made again (2: detection's calls from the v2 store only)
 
 
-def match(consensus: pd.DataFrame, calls: pd.DataFrame | None, stain: str, prepared: set[str] | None = None,
-          legacy: dict[int, tuple] | None = None) -> pd.DataFrame:
+def match(consensus: pd.DataFrame, calls: pd.DataFrame | None, stain: str, prepared: set[str] | None = None) -> pd.DataFrame:
     """Each consensus object with detection's call on the candidate it is about (`calls`: `candidate_store.calls_of`),
     and whether the detection step proposed the object at all: True (it is a candidate), False (no candidate, on a
-    field in `prepared`, a core the store has: the AI never proposed it) or None (it cannot tell). `legacy`: the call
-    and whether it was proposed for objects of cores the store does not have (`_legacy`), by row position."""
+    field or whole core image in `prepared`, which the store has: the AI never proposed it) or None (it cannot tell)."""
     prepared = prepared or set()
-    legacy = legacy or {}
     known = set(calls.index) if calls is not None else set()
     out, proposed = [], []
-    for k, (candidate, tile) in enumerate(zip(consensus.candidate.fillna("").astype(str), consensus.tile_id)):
-        if k in legacy:
-            out.append(legacy[k][0])
-            proposed.append(legacy[k][1])
-        elif candidate in known:
+    for candidate, tile in zip(consensus.candidate.fillna("").astype(str), consensus.tile_id):
+        if candidate in known:
             out.append(str(calls.at[candidate, "value"]))
             proposed.append(True)
         else:
@@ -52,30 +46,6 @@ def match(consensus: pd.DataFrame, calls: pd.DataFrame | None, stain: str, prepa
             proposed.append(False if tile in prepared else None)
     out = [None if isinstance(c, float) and pd.isna(c) else c for c in out]
     return consensus.assign(ai_value=out, ai_positive=[None if c is None else positive(stain, c) for c in out], proposed=proposed)
-
-
-def _legacy(project: Project, stain: str, consensus: pd.DataFrame, places: list[int]) -> dict[int, tuple]:
-    """Detection's call on objects of cores the v2 store does not have (a project from before the v2 detection): the
-    older candidate pool at the object's position (or the measured object an added label turned out to be), and whether
-    it was proposed (False on a prepared pool field with no candidate there, None elsewhere)."""
-    objects = pool.all_objects(project, stain)
-    by_tile = {t: g for t, g in objects.groupby("tile_id")} if len(objects) else {}
-    extra = added.all_added(project, stain)
-    extra_by_tile = {t: g for t, g in extra.groupby("tile_id")} if extra is not None and len(extra) else {}
-    prepared = pool.prepared(project, stain)
-    out = {}
-    for k in places:
-        row = consensus.iloc[k]
-        candidates = by_tile.get(row.tile_id)
-        i = pool.nearest(candidates, row.x, row.y)
-        hit = added.resolve(extra_by_tile.get(row.tile_id), row.x, row.y) if i is None else None
-        if i is not None:
-            out[k] = (candidates.iloc[i].ai_value, True)
-        elif hit is not None and pd.notna(hit.candidate_x):
-            out[k] = (hit.ai_value, True)
-        else:
-            out[k] = (None, False if row.tile_id in prepared else None)
-    return out
 
 
 def detection(matched: pd.DataFrame) -> dict:
@@ -122,9 +92,8 @@ def stain_overview(project: Project, stain: str, labels: pd.DataFrame, tiles: pd
     stored_fields = set(tiles.tile_id[(tiles.stain == stain) & tiles.core_id.astype(str).isin(on_store)]) if on_store and "core_id" in tiles else set()
     prepared = stored_fields | pool.prepared(project, stain)
     calls = candidate_store.calls_of(project, stain, consensus.candidate) if len(consensus) else None
-    old = [k for k, tile in enumerate(consensus.tile_id) if tile not in stored_fields] if len(consensus) else []
-    matched = match(consensus, calls, stain, stored_fields, _legacy(project, stain, consensus, old) if old else None) if len(consensus) \
-        else consensus.assign(ai_value=[], ai_positive=[], proposed=[])
+    matched = match(consensus, calls, stain, stored_fields | set(on_store)) if len(consensus) \
+        else consensus.assign(ai_value=[], ai_positive=[], proposed=[])  # on_store: labels drawn on a whole core image name the core
     judged = matched[matched.ai_positive.notna() & matched.positive.notna()]
     human, ai = judged.positive.astype(bool).to_numpy(), judged.ai_positive.astype(bool).to_numpy()
     multi = consensus[consensus.n >= 2]
@@ -188,11 +157,11 @@ def _save(project: Project, stain: str, digest: str, value: dict) -> None:
 
 
 def cached_stain_overview(project: Project, stain: str, root: Path, tiles: pd.DataFrame) -> dict:
-    """`stain_overview`, worked out again only when a label is saved, a pool field is (re)built (older cores without the
-    store), detection writes this stain's candidates or masks, or an area is edited; kept in memory and in the project's
+    """`stain_overview`, worked out again only when a label is saved, a pool field is (re)built, detection writes this
+    stain's candidates, an area is edited or the way it counts changes (`VERSION`); kept in memory and in the project's
     cache (`label_overview`)."""
     key = (str(project.root), stain)
-    stamp = (store.signature(root), pool.signature(project, stain), added.signature(project, stain), len(tiles), vocab.of(project, stain),
+    stamp = (VERSION, store.signature(root), pool.signature(project, stain), added.signature(project, stain), len(tiles), vocab.of(project, stain),
              cache.signature(candidate_store.folder(project, stain)), excluded_areas.signature(project, stain))
     kept = _CACHE.get(key)
     if kept is not None and kept[0] == stamp:

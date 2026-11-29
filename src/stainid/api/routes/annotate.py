@@ -1254,6 +1254,22 @@ def leave_field(name: str, tile_id: str, request: Request, person: str = Depends
     return {"left": tile_id}
 
 
+def _accepted_outlines(project, stain: str, tile: dict) -> list[list[list[float]]]:
+    """The outlines (field-picture pixels) of the objects detection accepted in a field's picture: the v2 store's
+    outline of each (`candidate_store.ai_outline`, the one every view draws); none before detection reached the core."""
+    from stainid.labels import candidate_store  # noqa: PLC0415
+
+    if str(tile["core_id"]) not in candidate_store.cores(project, stain):
+        return []
+    found = candidate_store.in_field(project, stain, tile, project.context_px)
+    out = []
+    for _, row in found[found.decision.astype(str) == "accepted"].iterrows() if len(found) else []:
+        points = candidate_store.ai_outline(row)
+        if points and len(points) >= 3:
+            out.append(points)
+    return out
+
+
 @router.get("/annotate/{name}/fields/{tile_id}")
 def open_field(name: str, tile_id: str, request: Request, edit: bool = False, own: bool = False, fresh: bool = False,
                person: str = Depends(annotator)) -> dict:
@@ -1275,8 +1291,8 @@ def open_field(name: str, tile_id: str, request: Request, edit: bool = False, ow
         for o in objects.itertuples()]
     outlines = []
     if meta["ai_view"] == "full" and "outline" in meta["tools"]:
-        for outline in render.mask_outlines(state, tile_id):
-            points = np.asarray(outline["points"], float)
+        for points in _accepted_outlines(state.project, meta["stain"], tile):
+            points = np.asarray(points, float)
             i = pool.nearest(objects, *points.mean(axis=0), tolerance=max(12.0, float(np.ptp(points, axis=0).max()) / 2))
             if i is not None:
                 corners = cv2.approxPolyDP(points.astype(np.int32).reshape(-1, 1, 2), 2.5, True)[:, 0, :]

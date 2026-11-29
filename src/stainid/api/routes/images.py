@@ -34,11 +34,6 @@ def field_overlay(tile_id: str, layer: str) -> FileResponse:
     return FileResponse(OVERLAYS[layer](get_state(), tile_id), headers=CACHE)
 
 
-@router.get("/fields/{tile_id}/outlines")
-def outlines(tile_id: str) -> list[dict]:
-    return render.mask_outlines(get_state(), tile_id)
-
-
 IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}  # tile addresses carry the image version (?v=)
 
 

@@ -775,14 +775,20 @@ def _circle(x: float, y: float, r: float, n: int = 16) -> list[list[float]]:
 
 def from_pool(project: Project, stain: str, tiles: pd.DataFrame) -> dict[str, int]:
     """Write a candidate store from the candidate pool of the prepared fields (`labels.pool`) and the AI's calls there,
-    one file per core: what the annotation rounds read, until the v2 detection writes the real one. Returns the number of
-    candidates per core."""
+    one file per core: what the annotation rounds read, until the v2 detection writes the real one. A core the v2
+    detection has written is never replaced (only stand-ins made here before are). Returns the number of candidates
+    per core."""
     from stainid.labels import pool
 
     vocabulary = vocab.of(project, stain)
     boxes = tiles[tiles.stain == stain].drop_duplicates("tile_id").set_index("tile_id")
+    marker = folder(project, stain) / ".from_pool.json"
+    made_here = set(json.loads(marker.read_text()).get("cores", {})) if marker.exists() else set()
+    real = cores(project, stain) - made_here
     rows: dict[str, list[dict]] = {}
     for tile_id in sorted(pool.prepared(project, stain) & set(boxes.index)):
+        if str(boxes.loc[tile_id].core_id) in real:
+            continue
         found = pool.load_field(project, stain, tile_id)
         tile = boxes.loc[tile_id]
         x0, y0 = frames.field_origin(tile, project.context_px)

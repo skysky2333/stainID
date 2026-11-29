@@ -614,11 +614,12 @@ there is something to score.
    candidate covering it covers another outlined object too), *cut into pieces* (two or more candidates each cover part
    of it) or has a *poor outline*; a well-outlined proposal the model did not count is *proposed, not counted*. The
    card shows this per stain in words; *Advanced* has the figures by TMA, group, density third and object size, the
-   outline fit (IoU, boundary IoU, and the Segment Anything outlines of counted objects) and the files.
+   outline fit (IoU, boundary IoU, and the store's outlines of counted objects) and the files.
 
-Results go to `data/analysis/segmentation_benchmark/`: `proposals/<stain>/<field>.npz` (the candidates and their masks,
-found with the detection step's own segmentation, because whole-core detection keeps only the counted 6E10 and AT8
-objects), `report.json`, `objects.csv` (one row per outlined object), `detections.csv` (one row per counted object) and
+The candidates are the v2 detection's (the candidate store), each drawn from its outline, and "counted" is the store's
+call (accepted), read when scoring, so a new detection run is scored without anything else being made again. Results go
+to `data/analysis/segmentation_benchmark/`: `proposals/<stain>/<field>.npz` (the field's candidates as label images,
+made again when the store table of its core image changes), `report.json`, `objects.csv` (one row per outlined object), `detections.csv` (one row per counted object) and
 `fields.csv`. In projects made from a dataset package, the raters who drew polygons are scored the same way, each on
 its own (`imported` in the report).
 

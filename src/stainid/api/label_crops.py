@@ -13,9 +13,7 @@ core-image pixels when a label names a core.
 """
 from __future__ import annotations
 
-import json
 import threading
-from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,7 +34,6 @@ QUALITY = 90
 _LOCKS: dict[str, threading.Lock] = {}
 _GUARD = threading.Lock()
 _KNOWN: list = [None, frozenset()]  # the tile table last seen and its ids
-_MASKS: OrderedDict[str, np.ndarray] = OrderedDict()  # a few fields' object masks, for outlines
 
 
 class NotReady(LookupError):
@@ -262,59 +259,15 @@ def _store_row(state: ProjectState, spot: Spot, place: tuple[str, float, float],
 def outline(state: ProjectState, spot: Spot, candidate: str | None = None) -> list[list[float]] | None:
     """The AI's outline of the object, in crop pixels: on a core image with a candidate store, the outline the store
     shows for its candidate (`candidate`, else the one at its position: `candidate_store.ai_outline`, what every other
-    view draws); on a field of an older project without a store, its Segment Anything mask, when the field has masks
-    (kept next to the crop until the masks change)."""
+    view draws); None where the v2 detection has not reached the core image."""
     from stainid.labels import candidate_store  # noqa: PLC0415
 
     place = core_of(state, spot)
-    if place is not None and candidate_store.path(state.project, spot.stain, place[0]) is not None:
-        row = _store_row(state, spot, place, candidate)
-        points = candidate_store.ai_outline(row) if row is not None else None
-        if not points or len(points) < 3:
-            return None
-        x0, y0, _ = _box(state, spot, place[1], place[2])
-        return [[float(px) - x0, float(py) - y0] for px, py in points]
-    if frame(state, spot.tile_id, spot.stain) != frames.FIELD:
+    if place is None or candidate_store.path(state.project, spot.stain, place[0]) is None:
         return None
-    masks = state.project.output("masks") / spot.stain / "labels" / f"{spot.tile_id}.npz"
-    kept = path(state, spot).with_suffix(".outline.json")
-    try:
-        if kept.stat().st_mtime >= masks.stat().st_mtime:
-            disk_cache.used(kept)
-            return json.loads(kept.read_text())
-    except FileNotFoundError:
-        if not masks.exists():
-            return None
-    points = _mask_outline(masks, *_box(state, spot, spot.x, spot.y))
-    disk_cache.write(kept, json.dumps(points).encode())
-    return points
-
-
-def _mask_outline(masks: Path, x0: int, y0: int, size: int) -> list[list[float]] | None:
-    """The outline of the mask under the middle of a crop box, in crop pixels."""
-    with _GUARD:
-        labels = _MASKS.get(str(masks))
-    if labels is None:
-        with np.load(masks) as loaded:
-            labels = loaded["labels"]
-        with _GUARD:
-            _MASKS[str(masks)] = labels
-            while len(_MASKS) > 4:
-                _MASKS.popitem(last=False)
-    window = np.zeros((size, size), labels.dtype)
-    sx0, sy0 = max(0, x0), max(0, y0)
-    sx1, sy1 = min(labels.shape[1], x0 + size), min(labels.shape[0], y0 + size)
-    if sx1 <= sx0 or sy1 <= sy0:
+    row = _store_row(state, spot, place, candidate)
+    points = candidate_store.ai_outline(row) if row is not None else None
+    if not points or len(points) < 3:
         return None
-    window[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = labels[sy0:sy1, sx0:sx1]
-    c = size // 2
-    near = window[max(0, c - 3):c + 4, max(0, c - 3):c + 4]
-    found = near[near > 0]
-    if not found.size:
-        return None
-    label = np.bincount(found.astype(np.int64)).argmax()
-    contours, _ = cv2.findContours((window == label).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
-        return None
-    contour = cv2.approxPolyDP(max(contours, key=cv2.contourArea), 1.0, True)[:, 0, :]
-    return contour.astype(float).tolist() if len(contour) >= 3 else None
+    x0, y0, _ = _box(state, spot, place[1], place[2])
+    return [[float(px) - x0, float(py) - y0] for px, py in points]

@@ -334,8 +334,8 @@ tools/v2_run.sh decide     # only calls and measures, after a new model, cut-off
 tools/v2_run.sh status     # how far each stage has got
 ```
 
-Outputs go to `data/analysis/v2/`; the Results page shows `v2/measures/` once it exists, and the legacy tables stay
-as they were. See [docs/pipeline_v2.md](docs/pipeline_v2.md) for every stage, rule and output column.
+Outputs go to `data/analysis/v2/`; the Results page shows `v2/measures/` once it exists, and the first detection's
+main tables are then no longer listed or read. See [docs/pipeline_v2.md](docs/pipeline_v2.md) for every stage, rule and output column.
 
 ### Documentation
 

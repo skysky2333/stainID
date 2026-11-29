@@ -8,12 +8,10 @@ import re
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Request, Response
-from scipy.spatial import cKDTree
 
-from stainid.api import outlines, placeholders, pyramid, render, store_view, threads
+from stainid.api import placeholders, pyramid, store_view
 from stainid.api.state import ProjectState, get_state
 from stainid.api.util import records
-from stainid.outputs import objects
 
 router = APIRouter(tags=["cohort"])
 log = logging.getLogger(__name__)
@@ -23,7 +21,6 @@ IMAGE_COLUMNS = 6  # pictures per row of an image set or whole-slide project on 
 OBJECT_COLUMNS = ["x", "y", "radius_px", "model_class", "probability", "area_um2"]
 V2_OBJECT_COLUMNS = [*OBJECT_COLUMNS, "reason", "candidate_id", "class", "subtype"]  # class, subtype: the label class (its colour)
 OUTLINE_COLUMNS = ["x", "y", "area_um2", "rings"]
-MATCH_PX = 2.0  # an outline's prompt point lies on its detection (up to rounding)
 GZIP_MIN_BYTES = 1024
 
 
@@ -76,32 +73,9 @@ def layout(tma: str) -> list[dict]:
     return records(frame[frame.tma.astype(str) == tma])
 
 
-def _detection(state: ProjectState, core_id: str, stain: str, tiles: pd.DataFrame) -> tuple[str, int, int]:
-    """Whether detection has run on one core image: ('done' | 'partial' | 'not_run', tiles done, tiles). The store the
-    core's page shows (`store_view.available`) answers first; only a core it does not have looks at the older outputs."""
-    if store_view.available(state.project, core_id, stain):
-        return "done", int(len(tiles)), int(len(tiles))
-    if tiles.empty:
-        return "not_run", 0, 0
-    if stain == "NeuN":
-        folder = state.project.output("neun") / "tiles"
-        done = sum((folder / f"{t}_objects.csv").exists() for t in tiles.tile_id)
-    else:
-        done = len(tiles) if (state.project.output("fields") / "parts" / f"{core_id}_{stain}_objects.csv").exists() else 0
-    return ("done" if done == len(tiles) else "partial" if done else "not_run"), int(done), int(len(tiles))
-
-
-def _quick_detection(state: ProjectState, core_id: str, stain: str, tiles: pd.DataFrame) -> str:
-    """The same state, from at most three file checks per core (for whole grids)."""
-    if store_view.available(state.project, core_id, stain):
-        return "done"
-    if tiles.empty:
-        return "not_run"
-    if stain != "NeuN":
-        return _detection(state, core_id, stain, tiles)[0]
-    folder = state.project.output("neun") / "tiles"
-    first, last = ((folder / f"{t}_objects.csv").exists() for t in (tiles.tile_id.iloc[0], tiles.tile_id.iloc[-1]))
-    return "done" if first and last else "partial" if first or last else "not_run"
+def _detection(state: ProjectState, core_id: str, stain: str) -> str:
+    """Whether detection has run on one core image ("done" | "not_run"): whether the v2 store has it."""
+    return "done" if store_view.available(state.project, core_id, stain) else "not_run"
 
 
 @router.get("/tmas/{tma}/grid")
@@ -121,9 +95,6 @@ def grid(tma: str, stain: str, prepare: bool = True) -> dict:
     layout = state.layout[state.layout.tma.astype(str) == tma] if not state.layout.empty and state.project.is_tma else state.layout.iloc[:0]
     positions = {str(r["core_label"]): r for r in layout.to_dict("records")}
     labels = sorted(set(positions) | set(by_label), key=_position)
-    tiles = state.analysis_tiles
-    tiles = tiles[(tiles.tma.astype(str) == tma) & (tiles.stain == stain)] if not tiles.empty else tiles
-    tiles_by_core = dict(list(tiles.groupby("core_id"))) if not tiles.empty else {}
     pictured = not state.core_images.empty
     cells, waiting, stand_ins = [], 0, None
     for label in labels:
@@ -139,7 +110,7 @@ def grid(tma: str, stain: str, prepare: bool = True) -> dict:
                 stand_ins = placeholders.for_tma(state.project, tma, stain)
             cell.update({k: _text(core.get(k, place.get(k))) for k in ("core_id", "donor_id", "region", "disease_group", "technical_replicate")},
                         thumb=thumb in ("ready", "quick"), placeholder=(stand_ins or {}).get(label) if thumb != "ready" else None,
-                        detection=_quick_detection(state, core_id, stain, tiles_by_core.get(core_id, pd.DataFrame())))
+                        detection=_detection(state, core_id, stain))
         cells.append(cell)
     columns = sorted({_position(c["core_label"])[1] for c in cells}, key=lambda c: (len(c), c))
     rows = sorted({_position(c["core_label"])[0] for c in cells})
@@ -195,47 +166,33 @@ def _core_tiles(state: ProjectState, core_id: str, stain: str) -> pd.DataFrame:
     return tiles[(tiles.core_id == core_id) & (tiles.stain == stain)] if not tiles.empty else tiles
 
 
-def _found(state: ProjectState, tiles: pd.DataFrame, stain: str) -> pd.DataFrame:
-    """What detection found in these tiles of one core image, in core-image pixels (rounded as served)."""
-    found = objects(state.project, tiles, stain) if not tiles.empty else pd.DataFrame()
-    if found.empty:
-        return found
-    origin = {t["tile_id"]: render.crop_origin(t, state.project.context_px) for t in tiles.to_dict("records")}
-    found = found.assign(x=(found.x + found.tile_id.map(lambda t: origin[t][0])).round(1),
-                         y=(found.y + found.tile_id.map(lambda t: origin[t][1])).round(1)).drop_duplicates(["x", "y"])
-    return found.assign(radius_px=found.radius_px.round(1), probability=found.probability.round(3), area_um2=found.area_um2.round(1))
-
-
 @router.get("/cores/{core_id}/{stain}/objects")
 def core_objects(core_id: str, stain: str) -> dict:
-    """Everything detection found in one core image, in core-image pixels (as rows of `columns`), the tiles it ran on,
-    whether the "Outline objects" step has outlined this core image (`outlines`, see `core_outlines`) and, for AT8, what
-    the step measured on its neuropil threads (`threads`, see `core_threads`)."""
+    """Everything detection found in one core image (the v2 store: every candidate, accepted and rejected), in
+    core-image pixels as rows of `columns`, the tiles of the core, whether its outlines can be asked for (`outlines`,
+    see `core_outlines`) and, for AT8, the totals of its saved neuropil threads (`threads`, see `core_threads`).
+    `status` "not_run" (and no rows) for a core image the v2 detection has not reached."""
     state = get_state()
     tiles = _core_tiles(state, core_id, stain)
     boxes = tiles[["x_px", "y_px", "width_px", "height_px"]].astype(int).values.tolist() if not tiles.empty else []
-    if store_view.available(state.project, core_id, stain):  # the v2 store: every candidate, accepted and rejected, with its outline
-        found = store_view.found(state.project, core_id, stain)
-        rows = [list(r.values()) for r in records(found[V2_OBJECT_COLUMNS])] if not found.empty else []
-        saved = store_view.threads(state.project, core_id) if stain == "AT8" else None
-        return {"status": "done", "tiles_done": len(tiles), "tiles_total": len(tiles), "columns": V2_OBJECT_COLUMNS, "rows": rows, "tiles": boxes,
-                "outlines": True, "threads": saved["measured"] if saved else None, "source": "v2",
-                "unproposed": store_view.unproposed_count(state.project, core_id, stain), "outline_default": _default_outline(state, stain)}
-    status, done, total = _detection(state, core_id, stain, tiles)
-    found = _found(state, tiles, stain) if done else pd.DataFrame()
-    rows = [list(r.values()) for r in records(found[OBJECT_COLUMNS])] if not found.empty else []
-    return {"status": status, "tiles_done": done, "tiles_total": total, "columns": OBJECT_COLUMNS, "rows": rows, "tiles": boxes,
-            "outlines": bool(done) and outlines.parts_path(state, core_id, stain).exists(),
-            "threads": threads.measured(state, core_id) if stain == "AT8" and done else None, "source": "current", "unproposed": None}
+    if not store_view.available(state.project, core_id, stain):
+        return {"status": "not_run", "tiles_done": 0, "tiles_total": len(tiles), "columns": V2_OBJECT_COLUMNS, "rows": [], "tiles": boxes,
+                "outlines": False, "threads": None, "source": "v2", "unproposed": None, "outline_default": _default_outline(state, stain)}
+    found = store_view.found(state.project, core_id, stain)
+    rows = [list(r.values()) for r in records(found[V2_OBJECT_COLUMNS])] if not found.empty else []
+    saved = store_view.threads(state.project, core_id) if stain == "AT8" else None
+    return {"status": "done", "tiles_done": len(tiles), "tiles_total": len(tiles), "columns": V2_OBJECT_COLUMNS, "rows": rows, "tiles": boxes,
+            "outlines": True, "threads": saved["measured"] if saved else None, "source": "v2",
+            "unproposed": store_view.unproposed_count(state.project, core_id, stain), "outline_default": _default_outline(state, stain)}
 
 
 @router.get("/cores/{core_id}/{stain}/outlines")
 def core_outlines(core_id: str, stain: str, request: Request, outline: str = "default", part: str = "all") -> Response:
-    """The Segment Anything outline of each detection of `objects` that has one: rows of `columns`, where `x`, `y` are
-    exactly that detection's position (to match them up), `area_um2` the outlined area and `rings` its polygons
-    (flat [x0, y0, x1, y1, …] in core-image pixel indices). `status` is "not_made" until the step has outlined the core.
-    `outline` picks which outline of each v2 candidate (`store_view.OUTLINE_CHOICES`: default, stain, sam0, sam1, sam2;
-    `outline` in the answer says which); the current outputs have one outline per object, sent for every choice.
+    """The outline of each detection of `objects`: rows of `columns`, where `x`, `y` are exactly that detection's position
+    (to match them up), `area_um2` the outlined area and `rings` its polygons (flat [x0, y0, x1, y1, …] in core-image
+    pixel indices). `status` is "not_made" before the v2 detection has reached the core image. `outline` picks which
+    outline of each candidate (`store_view.OUTLINE_CHOICES`: default, stain, sam0, sam1, sam2; `outline` in the answer
+    says which).
     Sent gzip-compressed when the browser accepts it (a busy core is ~1.5 MB of JSON, ~0.6 MB compressed). `part`: every
     object's outline, the kept ones' or the rejected candidates' only (`store_view.OUTLINE_PARTS`: the page asks for the
     rejects' once zoomed in close enough to draw them)."""
@@ -244,24 +201,10 @@ def core_outlines(core_id: str, stain: str, request: Request, outline: str = "de
     if part not in store_view.OUTLINE_PARTS:
         raise HTTPException(400, f"part must be one of {', '.join(store_view.OUTLINE_PARTS)}")
     state = get_state()
-    if store_view.available(state.project, core_id, stain):
-        return _json({"status": "done", "columns": OUTLINE_COLUMNS, "outline": outline, "part": part,
-                      "rows": store_view.outline_rows(state.project, core_id, stain, outline, part)}, request)
-    tiles = _core_tiles(state, core_id, stain)
-    made = outlines.core_outlines(state, core_id, stain, tiles) if not tiles.empty else None
-    rows = []
-    if made:
-        found = _found(state, tiles, stain)
-        if not found.empty:
-            points = found[["x", "y"]].to_numpy(float)
-            distance, nearest = cKDTree(points).query(np.array([[o["x"], o["y"]] for o in made]), distance_upper_bound=MATCH_PX)
-            taken = set()
-            kinds = found.model_class.astype(str).to_numpy()
-            for outline, d, i in zip(made, distance, nearest):
-                if np.isfinite(d) and i not in taken and (part == "all" or (kinds[i] == "rejected") == (part == "rejected")):
-                    taken.add(i)
-                    rows.append([float(points[i, 0]), float(points[i, 1]), outline["area_um2"], outline["rings"]])
-    return _json({"status": "not_made" if made is None else "done", "columns": OUTLINE_COLUMNS, "rows": rows}, request)
+    if not store_view.available(state.project, core_id, stain):
+        return _json({"status": "not_made", "columns": OUTLINE_COLUMNS, "outline": outline, "part": part, "rows": []}, request)
+    return _json({"status": "done", "columns": OUTLINE_COLUMNS, "outline": outline, "part": part,
+                  "rows": store_view.outline_rows(state.project, core_id, stain, outline, part)}, request)
 
 
 def _default_outline(state: ProjectState, stain: str) -> str:
@@ -271,25 +214,18 @@ def _default_outline(state: ProjectState, stain: str) -> str:
     return "stain" if default_outline(state.project, stain) == "stain" else "sam"
 
 
-
-
 @router.get("/cores/{core_id}/{stain}/threads")
 def core_threads(core_id: str, stain: str, request: Request, prepare: bool = True) -> Response:
-    """The neuropil threads of one AT8 core image, traced again from the image exactly as the detection step traced
-    them (it keeps only their totals): rows of `columns`, each a thread piece's mean `width_um` and its `points` (flat
-    [x0, y0, x1, y1, …] in core-image pixel indices). The first request starts the tracing (a few minutes per core,
-    then cached; `prepare=false` only asks); until it is "done" the tiles traced so far are sent with `tiles_done`."""
+    """The neuropil threads of one AT8 core image as the v2 proposal stage saved them (`store_view.threads`): rows of
+    `columns`, each a thread piece's mean `width_um` and its `points` (flat [x0, y0, x1, y1, …] in core-image pixel
+    indices). `status` "not_run" before that stage has reached the core image. (`prepare` is kept for older pages.)"""
     if stain != "AT8":
         raise HTTPException(404, "neuropil threads are traced on AT8 only")
-    state = get_state()
-    saved = store_view.threads(state.project, core_id) if _v2_allowed(state) else None
-    if saved is not None:  # saved by the v2 proposal stage: never traced again
-        return _json(saved, request)
-    return _json(threads.core_threads(state, core_id, _core_tiles(state, core_id, stain), prepare), request)
-
-
-def _v2_allowed(state: ProjectState) -> bool:
-    return store_view.setting(state.project) != "current"
+    saved = store_view.threads(get_state().project, core_id)
+    if saved is None:
+        return _json({"status": "not_run", "tiles_done": 0, "tiles_total": 0, "pieces": 0, "length_mm": 0.0, "columns": ["width_um", "points"],
+                      "rows": [], "measured": None, "saved": False}, request)
+    return _json(saved, request)
 
 
 @router.get("/cores/{core_id}/{stain}/unproposed")
@@ -324,14 +260,3 @@ def _json(content: dict, request: Request) -> Response:
     if len(body) > GZIP_MIN_BYTES and "gzip" in request.headers.get("accept-encoding", ""):
         return Response(gzip.compress(body, 5), media_type="application/json", headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
     return Response(body, media_type="application/json")
-
-
-@router.get("/fields/{tile_id}/objects")
-def field_objects(tile_id: str) -> dict:
-    state = get_state()
-    tiles = state.tiles[state.tiles.tile_id == tile_id]
-    if tiles.empty:
-        raise HTTPException(404, f"unknown field {tile_id}")
-    stain = tiles.iloc[0].stain
-    found = objects(state.project, tiles, stain)
-    return {"tile_id": tile_id, "stain": stain, "objects": records(found.drop(columns=["tile_id", "stain"], errors="ignore"))}

@@ -112,9 +112,9 @@ def test_benchmark_fields_spread_over_strata_and_density():
 
 TILE = "LIP-1_B-2_6E10_S01"
 ORIGIN = 172  # the field's picture starts at (300 - 128, 300 - 128) in the core image
-PLAQUES = [(250, 250), (450, 250), (250, 450), (450, 450)]  # field pixels; the first two are counted by the pipeline
-FAINT = (560, 360)  # a real plaque too faint for the segmentation
-STRAY = (600, 150)  # counted by an older segmentation: no candidate there now, nothing outlined
+PLAQUES = [(250, 250), (450, 250), (250, 450), (450, 450)]  # field pixels; candidates, the first two accepted by detection
+FAINT = (560, 360)  # a real plaque too faint for detection: no candidate
+STRAY = (600, 150)  # accepted, but with no outline in the store: counted as a disc, on nothing people outlined
 
 
 @pytest.fixture()
@@ -132,10 +132,18 @@ def client(synthetic_project, monkeypatch):
         cv2.circle(rgb, (ORIGIN + x, ORIGIN + y), 40, (110, 70, 30), -1)
     cv2.circle(rgb, (ORIGIN + FAINT[0], ORIGIN + FAINT[1]), 30, (215, 210, 205), -1)
     cv2.imwrite(str(synthetic_project / "data/cores/LIP-1/B-2/6E10.png"), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-    parts = synthetic_project / "data/analysis/cohort_v3/parts/LIP-1_B-2_6E10_objects.csv"
-    common = pd.read_csv(parts, dtype=str).iloc[0].to_dict()
-    pd.DataFrame([{**common, "centroid_x_px": x, "centroid_y_px": y, "plaque_class": "compact", "plaque_probability": 0.9, "plaque_area_um2": 380.0,
-                   "dense_core_fraction": 0.3, "equivalent_diameter_um": 22.0} for x, y in [*PLAQUES[:2], STRAY]]).to_csv(parts, index=False)
+    from stainid import candidates
+
+    def candidate(x, y, accepted, outlined=True):  # field pixels; the outline grows the plaque a little (radius 48 for 40)
+        ring = " ".join(f"{ORIGIN + x + 48 * np.cos(a):.1f} {ORIGIN + y + 48 * np.sin(a):.1f}" for a in np.linspace(0, 2 * np.pi, 48, endpoint=False))
+        return {"candidate_id": candidates.candidate_id("6E10", "LIP-1_B-2", ORIGIN + x, ORIGIN + y), "tile_id": TILE, "x_core": float(ORIGIN + x),
+                "y_core": float(ORIGIN + y), "radius_px": 48.0, "area_um2": 380.0, "probability": 0.9 if accepted else 0.2,
+                "decision": "accepted" if accepted else "rejected", "reason": "accepted" if accepted else "rejected_by_model",
+                "class": "plaque" if accepted else "", "subtype": "compact" if accepted else "", "m_from_ring": 0,
+                "outline": ring if outlined else "", "sam_outline": "", "sam_status": ""}
+
+    rows = [candidate(x, y, i < 2) for i, (x, y) in enumerate(PLAQUES)] + [candidate(*STRAY, True, outlined=False)]
+    candidates.write_table(synthetic_project / "data/analysis/v2/candidates/6E10/LIP-1_B-2.csv.gz", pd.DataFrame(rows))
     state.reset()
     model = state.get_state().project.model("amyloid")
     model.parent.mkdir(parents=True, exist_ok=True)
@@ -215,7 +223,8 @@ def test_polygons_imported_from_a_dataset_are_scored_per_rater(tmp_path):
     cores = pd.read_csv(project.input("core_images"), dtype=str)
     pd.DataFrame([{"tma": t, "stain": "6E10", "threshold_dab_od": 0.05} for t in sorted(set(cores.tma))]).to_csv(project.input("calibration"), index=False)
     tiles = table(project.analysis_tiles())
-    fake_plaques(project.root, tiles, {"r0": [(200.0, 300.0)], "r1": [(200.0, 450.0)]}, classes="diffuse")
+    fake_plaques(project.root, tiles, {"r0": [(200.0, 300.0)], "r1": [(200.0, 450.0)]}, classes="diffuse",
+                 rejected={"r0": [(500.0, 300.0)], "r1": [(500.0, 450.0)]})
     found = report.truths(project)
     assert [(t.imported, t.meta["imported"]["rater"]) for t in found] == [(True, "expert1")]  # the consensus drew boxes only
     scores = report.run(project)

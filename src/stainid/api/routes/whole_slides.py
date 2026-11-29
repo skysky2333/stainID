@@ -179,7 +179,7 @@ def _objects(state: ProjectState, s: Slide) -> dict:
     return {"status": status, "tiles_done": sum(p["tiles_done"] for _, p in parts), "tiles_total": sum(p["tiles_total"] for _, p in parts),
             "columns": first.get("columns", []), "rows": rows, "tiles": boxes, "outlines": all(p["outlines"] for _, p in parts),
             "threads": {"length_mm": round(sum(t["length_mm"] for t in threads), 2), "skeleton_px": int(sum(t["skeleton_px"] for t in threads))} if threads else None,
-            "source": "v2" if all(p.get("source") == "v2" for _, p in parts) else "current",
+            "source": "v2",
             "unproposed": None if any(u is None for u in unproposed) else int(sum(unproposed)), "outline_default": first.get("outline_default")}
 
 

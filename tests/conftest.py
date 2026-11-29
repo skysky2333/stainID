@@ -142,13 +142,16 @@ def synthetic_project(tmp_path: Path, monkeypatch) -> Path:
     pd.DataFrame([{"tma": 1, "stain": s, "threshold_dab_od": 0.05} for s in ("NeuN", "6E10", "AT8")]).to_csv(analysis / "slide_dab_calibration.csv", index=False)
     pd.DataFrame([{"tma": 1, "core_label": "B-2", "donor_id": "0001", "region": "frontal", "disease_group": "AD"}]).to_csv(tmp_path / "data" / "tma_layout.csv", index=False)
     pd.DataFrame([{"donor_id": "0001", "tma": 1, "disease_group": "AD"}]).to_csv(tmp_path / "data" / "donor_metadata.csv", index=False)
-    parts = analysis / "cohort_v3" / "parts"
-    parts.mkdir(parents=True)
-    common = {"tile_id": "LIP-1_B-2_6E10_S01", "core_id": "LIP-1_B-2", "tma": 1, "donor_id": "0001", "sample_region_id": "BRC_0001_FR",
-              "region": "frontal", "disease_group": "AD", "technical_replicate": 1, "stain": "6E10", "selection_order": 1}
-    plaques = [{**common, "centroid_x_px": 100 + 30 * i, "centroid_y_px": 200, "plaque_class": ["compact", "diffuse"][i % 2], "plaque_probability": 0.9,
-                "plaque_area_um2": 300.0, "dense_core_fraction": 0.2, "equivalent_diameter_um": 20.0} for i in range(8)]
-    pd.DataFrame(plaques).to_csv(parts / "LIP-1_B-2_6E10_objects.csv", index=False)
+    # detection has run on the 6E10 core image: eight accepted plaques (four compact, four diffuse) in the v2 store, at
+    # (100 + 30 i, 200) in the field picture of LIP-1_B-2_6E10_S01 (which starts at 300 - 128 px, the field margin)
+    from stainid import candidates
+
+    plaques = pd.DataFrame([{"candidate_id": f"6E10:LIP-1_B-2:{272 + 30 * i}:372", "tile_id": "LIP-1_B-2_6E10_S01", "x_core": 272.0 + 30 * i,
+                             "y_core": 372.0, "radius_px": 36.0, "area_um2": 300.0, "probability": 0.9, "decision": "accepted",
+                             "reason": "accepted", "class": "plaque", "subtype": ["compact", "diffuse"][i % 2], "m_from_ring": 0,
+                             "outline": f"{262 + 30 * i} 362 {282 + 30 * i} 362 {282 + 30 * i} 382 {262 + 30 * i} 382",
+                             "sam_outline": "", "sam_status": "", "sam_area_um2": float("nan")} for i in range(8)])
+    candidates.write_table(analysis / "v2" / "candidates" / "6E10" / "LIP-1_B-2.csv.gz", plaques)
     (tmp_path / "data" / "annotations").mkdir()
     (tmp_path / "stainid.yaml").write_text(yaml.safe_dump({"name": "synthetic"}))
     monkeypatch.setenv("STAINID_PROJECT", str(tmp_path))

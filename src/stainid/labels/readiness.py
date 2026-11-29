@@ -1,7 +1,7 @@
 """Whether a field can be labelled yet, and if not, which step comes first.
 
 Preparing a field (`pool.build`) reads the core image, the slide's stain threshold, the stain's model and the AI's
-calls (the detection results of that core); for NeuN and AT8 it also needs Cellpose outlines, read from Find nuclei
+calls (the v2 detection's candidates of that core, `candidate_store`); for NeuN and AT8 it also needs Cellpose outlines, read from Find nuclei
 or made on the spot with the Cellpose weights. A field missing any of these cannot be offered for labelling: it is
 shown with the first missing thing in plain words and the step that makes it. This is per field (in practice per
 core), so the fields that are ready can always be chosen.
@@ -19,7 +19,7 @@ from stainid.labels.tasks import MODEL_KEY
 from stainid.project import Project
 from stainid.tables import read_csv
 
-DETECTION = {"NeuN": ("neun", "Detect NeuN neurons"), "6E10": ("fields", "Detect plaques and tau"), "AT8": ("fields", "Detect plaques and tau")}
+DETECTION = ("v2_proposals", "Find candidates")  # the step that puts a core image into the v2 store (then "Decide" calls it)
 
 
 def _blocker(text: str, step: str, title: str, link: str = "") -> dict:
@@ -45,15 +45,16 @@ def blockers(project: Project, tiles: pd.DataFrame) -> list[dict | None]:
     calibrated = _calibrated(project)
     images = {path: os.path.exists(project.root / path) for path in set(tiles.image_path)}
     nuclei = cache.names(project.output("nuclei"))
-    neun_done = cache.names(project.output("neun") / "tiles")
-    field_done = cache.names(project.output("fields") / "parts")
+    from stainid.labels import candidate_store  # noqa: PLC0415
+
+    detected = {stain: candidate_store.cores(project, stain) for stain in set(tiles.stain)}
     models = {stain: project.model(key).exists() for stain, key in MODEL_KEY.items()}
     cellpose = Path(project.model("cellpose")).exists()
     prepared = {stain: _prepared(project, stain) for stain in set(tiles.stain)}
     out: list[dict | None] = []
     for tile in tiles[["tile_id", "core_id", "tma", "stain", "image_path"]].itertuples(index=False):
         stain = tile.stain
-        detection, title = DETECTION.get(stain, ("", ""))
+        detection, title = DETECTION
         if tile.tile_id in prepared[stain]:  # its objects are found already: nothing more is needed
             out.append(None)
         elif not models.get(stain):
@@ -62,7 +63,7 @@ def blockers(project: Project, tiles: pd.DataFrame) -> list[dict | None]:
             out.append(_blocker("The picture of this core has not been cut out yet: run “Export cores” first.", "export", "Export cores"))
         elif (str(tile.tma), stain) not in calibrated:
             out.append(_blocker("This slide has no stain threshold yet: run “Calibrate stain thresholds” first.", "calibrate", "Calibrate stain thresholds"))
-        elif (f"{tile.tile_id}_objects.csv" not in neun_done) if stain == "NeuN" else (f"{tile.core_id}_{stain}_objects.csv" not in field_done):
+        elif str(tile.core_id) not in detected[stain]:
             out.append(_blocker(f"Detection has not looked at this core yet, so there are no calls to check: run “{title}” first.", detection, title))
         elif stain in ("NeuN", "AT8") and not cellpose and f"{tile.tile_id}.npz" not in nuclei:
             out.append(_blocker("This field has no cell outlines yet and the Cellpose weights are missing: run “Find nuclei” or download the public "
@@ -92,7 +93,7 @@ def store_blockers(project: Project, tiles: pd.DataFrame) -> list[dict | None]:
             out.append(_blocker("The picture of this core has not been cut out yet: run “Export cores” first.", "export", "Export cores"))
         elif str(tile.core_id) not in have[tile.stain]:
             out.append(_blocker("Detection has not proposed candidates on this core yet: run the v2 detection (“Find candidates”) first.",
-                                "candidates", "Find candidates"))
+                                *DETECTION))
         else:
             out.append(None)
     return out

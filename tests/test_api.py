@@ -40,8 +40,9 @@ def test_images_and_objects(client):
     assert field.status_code == 200
     layer = client.get("/api/images/fields/LIP-1_B-2_6E10_S01/dab.png")
     assert layer.status_code == 200
-    objects = client.get("/api/fields/LIP-1_B-2_6E10_S01/objects").json()["objects"]
-    assert len(objects) == 8 and {o["model_class"] for o in objects} == {"compact", "diffuse"}
+    found = client.get("/api/cores/LIP-1_B-2/6E10/objects").json()
+    classes = {row[found["columns"].index("model_class")] for row in found["rows"]}
+    assert found["source"] == "v2" and len(found["rows"]) == 8 and classes == {"compact", "diffuse"}
 
 
 def test_tables(client):
@@ -166,6 +167,13 @@ def prepared(client, synthetic_project, monkeypatch):
     folder = pool.folder(project, "6E10")
     folder.mkdir(parents=True)
     pd.DataFrame(rows).assign(tma="1", complete=True, f1=1.0).to_csv(folder / f"{TILE}.csv", index=False)
+    from stainid import candidates  # the v2 store has the four rejected candidates too (field origin 172, 172)
+
+    found = candidates.read_core(project, "6E10", "LIP-1_B-2")
+    rejected = pd.DataFrame([{**found.iloc[0].to_dict(), "candidate_id": candidates.candidate_id("6E10", "LIP-1_B-2", 272 + 30 * i, 572),
+                              "x_core": 272.0 + 30 * i, "y_core": 572.0, "radius_px": 10.0, "probability": 0.2, "decision": "rejected",
+                              "reason": "rejected_by_model", "class": "", "subtype": ""} for i in range(4)])
+    candidates.write_table(project.output("v2") / "candidates" / "6E10" / "LIP-1_B-2.csv.gz", pd.concat([found, rejected], ignore_index=True))
     return client
 
 
@@ -214,7 +222,8 @@ def test_field_review_prefills_ai_and_confirms_on_finish(prepared):
         {"task": "tag", "tile_id": TILE, "value": "unusable"}]}).json()
     assert all(r["source"] == "Ann" and r["session"] == "plaques_together" for r in saved)
     finished = ann.post(f"/api/annotate/plaques_together/fields/{TILE}/finish").json()
-    assert sum(r.get("confirmed") for r in finished) == 11 and finished[-1]["task"] == "done"
+    confirmed = [r for r in finished if r.get("confirmed")]  # 11 calls, and the AI outline of the 7 plaques Ann left as plaques
+    assert len(confirmed) == 18 and sum(r["task"] == "outline" for r in confirmed) == 7 and finished[-1]["task"] == "done"
     assert ann.get("/api/annotate/plaques_together/next").json()["tile_id"] is None
 
     ben = annotator(client, "Ben", "plaques_together")
@@ -232,7 +241,7 @@ def test_field_review_prefills_ai_and_confirms_on_finish(prepared):
     people = {p["person"]: p for p in client.get("/api/labels/sessions/plaques_together/people").json()}
     assert people["Ann"]["changed"] == 2 and people["Ben"]["confirmed"] == 12
     export = client.get("/api/labels/export.csv?session=plaques_together").text.splitlines()
-    assert export[0].startswith("id,source,stain,task") and len(export) == 1 + 4 + 11 + 1 + 12 + 1
+    assert export[0].startswith("id,source,stain,task") and len(export) == 1 + 4 + (11 + 7) + 1 + (12 + 8) + 1  # calls and outlines confirmed
 
     client.post("/api/labels/sessions/plaques_together/open", json={"open": False})
     assert ann.get(f"/api/annotate/plaques_together/fields/{TILE}").status_code == 200  # closed: it opens to look at
@@ -297,7 +306,7 @@ def test_core_picture_tiles_and_detections(client, synthetic_project):
     found = client.get("/api/cores/LIP-1_B-2/6E10/objects").json()
     assert found["status"] == "done" and len(found["rows"]) == 8 and found["columns"][:2] == ["x", "y"]
     assert found["tiles"] == [[300, 300, 512, 512]]
-    assert client.get("/api/cores/LIP-1_B-2/NeuN/objects").json() == {"status": "not_run", "tiles_done": 0, "tiles_total": 1, "columns": found["columns"], "rows": [], "tiles": [[300, 300, 512, 512]], "outlines": False, "threads": None, "source": "current", "unproposed": None}
+    assert client.get("/api/cores/LIP-1_B-2/NeuN/objects").json() == {"status": "not_run", "tiles_done": 0, "tiles_total": 1, "columns": found["columns"], "rows": [], "tiles": [[300, 300, 512, 512]], "outlines": False, "threads": None, "source": "v2", "unproposed": None, "outline_default": "sam"}
 
 
 def test_cohort_lists_tmas_and_grid_without_pipeline_outputs(client):

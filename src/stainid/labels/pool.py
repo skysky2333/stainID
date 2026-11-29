@@ -1,10 +1,13 @@
 """The candidate pool: every object the detection step considers in a field, with its features and the AI's call.
 
 Candidates and features come from exactly the code the detection pipeline runs (training/candidates.py), so a label on
-a pool object can train the stain model directly. The AI's call is the published result for that field (the
-pipeline output at the same position); a candidate the pipeline did not keep is a negative. One CSV per field:
-`pool/<stain>/<tile_id>.csv`. Objects imported from earlier label sets on images outside the project's tiles live in
-the same place, marked incomplete.
+a pool object can train the stain model directly. The AI's call is detection's call as the v2 store has it now: the
+store's candidate at the same position (`candidate_store.match`), in the label words the pool keeps; a position with no
+candidate, or a rejected one, is a negative. It is looked up whenever a field is read (`load_field`, `all_objects`),
+so a pool built before the calls changed never serves the old ones; the call saved in the file is used only where the
+v2 detection has not reached the core image (or for objects imported from earlier label sets on images outside the
+project's tiles). One CSV per field: `pool/<stain>/<tile_id>.csv`; imported objects live in the same place, marked
+incomplete.
 """
 from __future__ import annotations
 
@@ -16,7 +19,6 @@ import pandas as pd
 from joblib import load
 
 from stainid.labels.tasks import MODEL_KEY, NEGATIVE, ai_value
-from stainid.outputs import objects as pipeline_objects
 from stainid.project import Project
 from stainid.sampling.tiles import known_tile_rows
 from stainid.tables import write_text_atomic
@@ -74,18 +76,60 @@ def _radius(row: dict, pixel_size_um: float) -> float:
     return 0.5 * diameter / pixel_size_um
 
 
-def _ai_calls(project: Project, tile: dict, x: np.ndarray, y: np.ndarray) -> list[str]:
+def _word(stain: str, decision, klass, subtype) -> str:
+    """A v2 candidate's call in the label words the pool keeps (`tasks.ai_value`): a reject is the stain's negative."""
+    subtype = "" if pd.isna(subtype) else str(subtype)
+    if str(decision) != "accepted":
+        return NEGATIVE[stain]
+    if stain == "6E10":
+        return ai_value(stain, {"small": "small_plaque"}.get(subtype, subtype)) if subtype in ("compact", "diffuse", "small") else GENERIC_POSITIVE[stain]
+    if stain == "AT8":
+        return ai_value(stain, "tau_neuron", subtype == "mature tangle")
+    return ai_value(stain, "neuron")
+
+
+def _ai_calls(project: Project, tile: dict, x: np.ndarray, y: np.ndarray) -> list[str] | None:
+    """Detection's call on the object at each of these positions (field pixels of `tile`): the v2 store's candidate
+    there (`candidate_store.match`, within the radius every page matches with), in the pool's label words; a position
+    with no candidate is a negative. None where the v2 detection has not reached the field's core image."""
+    from stainid.labels import candidate_store  # noqa: PLC0415 (it reads the pool)
+
     stain = tile["stain"]
-    found = pipeline_objects(project, pd.DataFrame([tile]), stain)
-    if found.empty:
-        return [NEGATIVE[stain]] * len(x)
-    fx, fy = found.x.to_numpy(float), found.y.to_numpy(float)
-    calls = []
-    for cx, cy in zip(x, y):
-        d = np.hypot(fx - cx, fy - cy)
-        hit = found.iloc[int(d.argmin())] if d.min() <= MATCH_PX else None
-        calls.append(ai_value(stain, None if hit is None else hit.model_class, None if hit is None else bool(hit.get("mature", True))))
-    return calls
+    core_id = str(tile.get("core_id", ""))
+    if core_id not in candidate_store.cores(project, stain):
+        return None
+    labels = pd.DataFrame({"tile_id": str(tile["tile_id"]), "x": np.asarray(x, float), "y": np.asarray(y, float)})
+    ids = candidate_store.match(project, stain, labels, pd.DataFrame([tile]))
+    calls = candidate_store.core_calls(project, stain, [core_id]).drop_duplicates("candidate_id").set_index("candidate_id")
+    return [NEGATIVE[stain] if c is None or c not in calls.index else _word(stain, calls.at[c, "decision"], calls.at[c, "class"], calls.at[c, "subtype"])
+            for c in ids]
+
+
+def _current(project: Project, stain: str, tile_id: str, frame: pd.DataFrame | None) -> pd.DataFrame | None:
+    """A field's pool with detection's calls as the v2 store has them now (`_ai_calls`); as saved for a field outside
+    the project's tiles or whose core image the v2 detection has not reached."""
+    if frame is None or frame.empty or "ai_value" not in frame:
+        return frame
+    tile = known_tile_rows(project).get(tile_id)
+    if tile is None:
+        return frame
+    calls = _ai_calls(project, {**tile, "stain": stain}, frame.x.to_numpy(float), frame.y.to_numpy(float))
+    return frame if calls is None else frame.assign(ai_value=calls)
+
+
+def _store_stamp(project: Project, stain: str, tile_ids) -> tuple:
+    """Changes whenever the v2 store's table of one of these fields' core images is written (its calls may change)."""
+    from stainid import candidates as store  # noqa: PLC0415
+
+    tiles = known_tile_rows(project)
+    out = []
+    for core_id in sorted({tiles[t]["core_id"] for t in tile_ids if t in tiles}):
+        try:
+            stat = store.path(project, stain, core_id).stat()
+            out.append((core_id, stat.st_mtime_ns, stat.st_size))
+        except FileNotFoundError:
+            out.append((core_id, None, None))
+    return tuple(out)
 
 
 def build(project: Project, tile: dict, loader: candidates.FieldLoader) -> pd.DataFrame:
@@ -100,7 +144,7 @@ def build(project: Project, tile: dict, loader: candidates.FieldLoader) -> pd.Da
         x = np.array([float(r["centroid_x_px"]) for r in rows])
         y = np.array([float(r["centroid_y_px"]) for r in rows])
         frame = pd.DataFrame({"x": x.round(1), "y": y.round(1), "radius_px": [round(_radius(r, field.pixel_size_um), 1) for r in rows],
-                              "ai_value": _ai_calls(project, tile, x, y), "ai_probability": probability.round(4), "tma": str(tile["tma"]), "complete": True})
+                              "ai_value": _ai_calls(project, tile, x, y) or [None] * len(x), "ai_probability": probability.round(4), "tma": str(tile["tma"]), "complete": True})
         frame = pd.concat([frame, pd.DataFrame([{k: r.get(k) for k in KEEP if k not in names} for r in rows]), pd.DataFrame(matrix, columns=names)], axis=1)
     target = path(project, stain, tile["tile_id"])
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -109,8 +153,9 @@ def build(project: Project, tile: dict, loader: candidates.FieldLoader) -> pd.Da
 
 
 def load_field(project: Project, stain: str, tile_id: str) -> pd.DataFrame | None:
+    """One field's pool, with detection's calls as they are now (`_current`)."""
     target = path(project, stain, tile_id)
-    return pd.read_csv(target, dtype={"tma": str}) if target.exists() else None
+    return _current(project, stain, tile_id, pd.read_csv(target, dtype={"tma": str})) if target.exists() else None
 
 
 def prepared(project: Project, stain: str) -> set[str]:
@@ -176,14 +221,15 @@ def signature(project: Project, stain: str) -> tuple:
 
 
 def all_objects(project: Project, stain: str) -> pd.DataFrame:
-    """Every pool object of a stain (position, size, AI call), reloaded only when a pool file changes."""
+    """Every pool object of a stain (position, size, AI call as it is now: `_current`), reloaded only when a pool file
+    or the v2 store's table of one of its core images changes."""
     files = _files(project, stain)
-    stamp = tuple((f.name, f.stat().st_mtime_ns) for f in files)
+    stamp = (tuple((f.name, f.stat().st_mtime_ns) for f in files), _store_stamp(project, stain, [f.stem for f in files]))
     cache_key = (str(project.root), stain)
     if cache_key in _ALL and _ALL[cache_key][0] == stamp:
         return _ALL[cache_key][1]
     columns = ["x", "y", "radius_px", "ai_value", "ai_probability", "tma", "complete"]
-    frames = [pd.read_csv(f, usecols=lambda c: c in columns, dtype={"tma": str}).assign(tile_id=f.stem) for f in files]
+    frames = [_current(project, stain, f.stem, pd.read_csv(f, usecols=lambda c: c in columns, dtype={"tma": str})).assign(tile_id=f.stem) for f in files]
     frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*columns, "tile_id"])
     _ALL[cache_key] = (stamp, frame)
     return frame

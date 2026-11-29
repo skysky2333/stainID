@@ -140,25 +140,24 @@ def two_chromogens(root: Path) -> tuple[Path, list[tuple[float, float]], list[tu
 
 
 def fake_plaques(project_root: Path, tiles: pd.DataFrame, positions: dict[str, list[tuple[float, float]]], stain: str = "6E10",
-                 classes: str = "compact") -> None:
-    """Pipeline outputs as Detect plaques would write them: one accepted object at each (core-image) position."""
-    parts = project_root / "data" / "analysis" / "cohort_v3" / "parts"
-    parts.mkdir(parents=True, exist_ok=True)
-    for core_id, points in positions.items():
-        rows = []
-        for x, y in points:
-            tile = tiles[(tiles.core_id == core_id) & (tiles.x_px <= x) & (x < tiles.x_px + tiles.width_px) & (tiles.y_px <= y) & (y < tiles.y_px + tiles.height_px)].iloc[0]
-            ox, oy = max(0, int(tile.x_px) - 128), max(0, int(tile.y_px) - 128)
-            common = {k: tile[k] for k in ("tile_id", "core_id", "tma", "donor_id", "sample_region_id", "region", "disease_group", "stain")}
-            if stain == "6E10":
-                rows.append({**common, "centroid_x_px": x - ox, "centroid_y_px": y - oy, "plaque_class": classes, "plaque_probability": 0.9,
-                             "plaque_area_um2": 300.0, "dense_core_fraction": 0.3, "equivalent_diameter_um": 20.0})
-            else:
-                rows.append({**common, "centroid_x_px": x - ox, "centroid_y_px": y - oy, "candidate_source": "dense_body", "tau_neuron_probability": 0.8,
-                             "soma_area_um2": 150.0, "tau_neuron_mature": True})
-        pd.DataFrame(rows).to_csv(parts / f"{core_id}_{stain}_objects.csv", index=False)
-        pd.DataFrame([{"tile_id": rows[0]["tile_id"]}]).to_csv(parts / f"{core_id}_{stain}_features.csv", index=False)
+                 classes: str = "compact", rejected: dict[str, list[tuple[float, float]]] | None = None, radius_px: float = 20.0) -> None:
+    """The v2 detection's candidate store as it would be after a run: one accepted candidate at each (core-image)
+    position of `positions` and a rejected one at each of `rejected`, outlined as a circle of `radius_px`."""
+    from stainid import candidates
 
+    rejected = rejected or {}
+    for core_id in sorted(set(positions) | set(rejected)):
+        rows = []
+        for (x, y), accepted in [*((p, True) for p in positions.get(core_id, [])), *((p, False) for p in rejected.get(core_id, []))]:
+            tile = tiles[(tiles.core_id == core_id) & (tiles.x_px <= x) & (x < tiles.x_px + tiles.width_px) & (tiles.y_px <= y) & (y < tiles.y_px + tiles.height_px)].iloc[0]
+            ring = " ".join(f"{x + radius_px * np.cos(a):.1f} {y + radius_px * np.sin(a):.1f}" for a in np.linspace(0, 2 * np.pi, 32, endpoint=False))
+            call = ({"class": "plaque", "subtype": classes} if stain == "6E10" else {"class": "tau+ neuron", "subtype": "mature tangle"}) if accepted \
+                else {"class": "", "subtype": ""}
+            rows.append({"candidate_id": candidates.candidate_id(stain, core_id, x, y), "tile_id": tile.tile_id, "x_core": x, "y_core": y,
+                         "radius_px": radius_px, "area_um2": 300.0, "probability": 0.9 if accepted else 0.1,
+                         "decision": "accepted" if accepted else "rejected", "reason": "accepted" if accepted else "rejected_by_model",
+                         **call, "m_from_ring": 0, "outline": ring, "sam_outline": "", "sam_status": ""})
+        candidates.write_table(project_root / "data" / "analysis" / "v2" / "candidates" / stain / f"{core_id}.csv.gz", pd.DataFrame(rows))
 
 def json_points(points: list[tuple[float, float]]) -> str:
     return json.dumps([[x, y] for x, y in points])

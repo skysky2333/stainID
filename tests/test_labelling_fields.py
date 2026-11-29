@@ -63,7 +63,7 @@ def test_picker_shows_cores_that_are_not_ready_with_the_step_that_comes_first(cl
     assert list(cores) == ["LIP-1_B-2", "LIP-1_C-2"] and page["total_fields"] == 2 and page["ready_fields"] == 1
     assert cores["LIP-1_B-2"]["blocked"] is None and cores["LIP-1_B-2"]["fields"][0]["blocked"] is None
     waiting = cores["LIP-1_C-2"]["blocked"]
-    assert waiting["step"] == "fields" and waiting["link"] == "/workflow#fields" and "has not looked at this core" in waiting["reason"]
+    assert waiting["step"] == "v2_proposals" and waiting["link"] == "/workflow#v2_proposals" and "has not looked at this core" in waiting["reason"]
     assert cores["LIP-1_B-2"]["width"] == 1200 and {"x_px", "y_px", "width_px", "height_px"} <= set(cores["LIP-1_B-2"]["fields"][0])
     assert page["facets"]["tmas"] == ["1"]
     neun = client.get("/api/labels/picker", params={"stain": "NeuN"}).json()  # no NeuN model: its field says where to get one
@@ -75,7 +75,7 @@ def test_sessions_take_only_ready_fields_and_list_where_each_stands(client):
     auto = client.post("/api/labels/sessions", json={"name": "auto", "stain": "6E10", "n_fields": 5}).json()
     assert auto["fields"] == [READY]  # the core detection has not reached is left out, the session is still made
     refused = client.post("/api/labels/sessions", json={"name": "by_hand", "stain": "6E10", "tile_ids": [WAITING]})
-    assert refused.status_code == 400 and "Detect plaques and tau" in refused.json()["detail"]
+    assert refused.status_code == 400 and "Find candidates" in refused.json()["detail"]
     assert client.post("/api/labels/sessions/auto/fields", json={"tile_ids": [WAITING]}).status_code == 400
 
     fields = client.get("/api/labels/sessions/auto/fields").json()

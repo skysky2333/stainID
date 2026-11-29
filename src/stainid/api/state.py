@@ -121,24 +121,23 @@ class ProjectState:
         return rows.iloc[0].to_dict()
 
     def output_status(self) -> dict[str, dict[str, int]]:
-        """How many cores / tiles each pipeline stage has finished."""
+        """How far detection is, per stain: core images the v2 detection has called (`detection`) and outlined
+        (`masks`), from its stage manifests (`v2.run.cached_status`), and the fields Find nuclei has done."""
+        from stainid.v2 import run as v2_run  # noqa: PLC0415
+
         tiles = self.analysis_tiles
-        fields_parts = self.project.output("fields") / "parts"
-        masks = self.project.output("masks")
+        stages = (v2_run.cached_status(self.project) if not tiles.empty else None) or {}
         status = {}
         for stain in sorted(tiles.stain.unique()) if not tiles.empty else []:
             stain_tiles = tiles[tiles.stain == stain]
-            cores = set(stain_tiles.core_id)
-            if stain == "NeuN":
-                done = _count(self.project.output("neun") / "tiles", (f"{t}_features.csv" for t in stain_tiles.tile_id))
-                detection = {"done": done, "total": len(stain_tiles), "unit": "tiles"}
-            else:
-                done = _count(fields_parts, (f"{c}_{stain}_features.csv" for c in cores))
-                detection = {"done": done, "total": len(cores), "unit": "cores"}
+            cores = int(stain_tiles.core_id.nunique())
+
+            def stage(name: str) -> dict:
+                found = (stages.get(name) or {}).get(stain) or {}
+                return {"done": int(found.get("done", 0)), "outdated": int(found.get("outdated", 0)), "total": int(found.get("total", cores)), "unit": "core images"}
+
             nuclei = _count(self.project.output("nuclei"), (f"{t}.npz" for t in stain_tiles.tile_id))
-            mask_done = _count(masks / stain / "parts", (f"{c}_{stain}_objects.csv" for c in cores))
-            status[stain] = {"detection": detection, "nuclei": {"done": nuclei, "total": len(stain_tiles), "unit": "tiles"},
-                             "masks": {"done": mask_done, "total": len(cores), "unit": "cores"}}
+            status[stain] = {"detection": stage("calls"), "nuclei": {"done": nuclei, "total": len(stain_tiles), "unit": "tiles"}, "masks": stage("outlines")}
         return status
 
 

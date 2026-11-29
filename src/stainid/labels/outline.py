@@ -19,18 +19,13 @@ from collections.abc import Iterable
 import numpy as np
 import pandas as pd
 
-from stainid import cache
 from stainid.labels import vocabulary as vocab
-from stainid.project import Project
 
 KIND = "outline"
 UNSURE = "unsure"
 DEFAULT_FIELDS = 40
 DEFAULT_TMAS = tuple(str(n) for n in range(1, 8))  # the study's LIP-1 to LIP-7
 LEVELS = ("sparse", "medium", "dense")
-# where the AI's object count and the tissue area of each field are (written by the detection steps)
-COUNTS = {"NeuN": ("neun_positive_profile_count", "tissue_area_mm2"), "6E10": ("v2_plaque_count", "v2_tissue_area_mm2"),
-          "AT8": ("tau_neuron_count", "v2_tissue_area_mm2")}
 
 
 def title(stain: str) -> str:
@@ -116,28 +111,6 @@ def started(labels: pd.DataFrame, session: str) -> dict[str, set[str]]:
 
 
 # ---------- choosing the fields ----------
-
-def _features(project: Project, stain: str, cores: Iterable[str]) -> pd.DataFrame:
-    """The AI's object count and tissue area of every field of these cores (from the detection steps' field tables)."""
-    count, area = COUNTS[stain]
-    if stain == "NeuN":
-        path = project.output("neun") / "tile_features.csv"
-        rows = cache.rows(path, ("tile_id", count, area))
-    else:
-        parts = project.output("fields") / "parts"
-        rows = [r for core in sorted(set(cores)) for r in cache.rows(parts / f"{core}_{stain}_features.csv", ("tile_id", count, area))]
-    frame = pd.DataFrame(rows, columns=["tile_id", count, area])
-    return pd.DataFrame({"tile_id": frame.tile_id, "count": pd.to_numeric(frame[count], errors="coerce"),
-                         "area": pd.to_numeric(frame[area], errors="coerce")}).drop_duplicates("tile_id")
-
-
-def field_density(project: Project, stain: str, tiles: pd.DataFrame) -> pd.Series:
-    """The AI's objects per mm² of tissue in each of these fields (by tile id; NaN where the detection step wrote no
-    count)."""
-    found = _features(project, stain, tiles.core_id).set_index("tile_id")
-    density = found["count"] / found["area"].where(found["area"] > 0)
-    return density.reindex(tiles.tile_id)
-
 
 def density_levels(density: pd.Series, seed: int = 0) -> pd.Series:
     """Each field's third of the stain's density: sparse, medium or dense ("unknown" without a count). Ties (many
