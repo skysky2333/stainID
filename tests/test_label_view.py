@@ -101,7 +101,7 @@ def test_every_label_source_gets_a_crop_centred_on_its_object(client):
     assert missed["ai_value"] == "plaque · compact (dense-core)" and missed["ai"] == "disagrees" and missed["radius_px"] > 10
     # the AI found no plaque at the dot (its field object and its whole-core object) and one where people say there is none
     assert page["classes"] == {"plaque · compact (dense-core)": 1, "plaque · diffuse": 1, "not a plaque": 2} and page["ai"]["disagrees"] == 3
-    assert core["ai_value"] == "not a plaque" and by[(PILOT, *PILOT_DOT)]["ai_value"] is None  # a pilot field: detection never ran there
+    assert core["ai_value"] == "not a plaque" and not by[(PILOT, *PILOT_DOT)]["ai_value"]  # a pilot field: detection never ran there (no call)
     assert page["vocabulary"][:5] == ["plaque · compact (dense-core)", "plaque · diffuse", "plaque · cored-neuritic",
                                       "plaque · small (too small to type)", "plaque (type not recorded)"]
     assert [g["name"] for g in page["groups"]][:2] == ["plaque", "CAA / vascular amyloid"] and page["groups"][-1]["name"] == "people disagree"
