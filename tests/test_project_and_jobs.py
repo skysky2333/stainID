@@ -7,11 +7,12 @@ from stainid.workflows.steps import to_argv
 
 
 def test_defaults_and_overrides(tmp_path):
-    (tmp_path / "stainid.yaml").write_text("pixel_size_um: 0.5\noutputs:\n  neun: out/neun\n")
+    (tmp_path / "stainid.yaml").write_text("pixel_size_um: 0.5\noutputs:\n  nuclei: out/nuclei\n")
     project = load_project(tmp_path)
     assert project.pixel_size_um == 0.5
-    assert project.output("neun") == tmp_path.resolve() / "out/neun"
-    assert project.output("fields") == tmp_path.resolve() / DEFAULTS["outputs"]["fields"]
+    assert project.output("nuclei") == tmp_path.resolve() / "out/nuclei"
+    assert project.output("v2") == tmp_path.resolve() / DEFAULTS["outputs"]["v2"]
+    assert not {"neun", "fields", "masks"} & set(DEFAULTS["outputs"])  # the first detection's folders are gone
 
 
 def test_write_default_config_roundtrip(tmp_path):
@@ -26,21 +27,20 @@ def test_relative_paths_fold_dot_dot(tmp_path):
     assert load_project(tmp_path / "study").input("slides_dir") == tmp_path.resolve() / "scans"
 
 
-def test_the_run_buttons_run_the_staged_detection_and_keep_the_first_one_as_legacy():
-    from stainid.workflows.steps import BY_ID, LEGACY, MAIN_STAGES, depends_on
+def test_the_run_buttons_run_the_staged_detection_only():
+    from stainid.workflows.steps import BY_ID, MAIN_STAGES, depends_on
 
     main = [s for s in BY_ID.values() if s.stage in MAIN_STAGES]
     assert {"v2_proposals", "v2_calls", "v2_outlines", "v2_measures", "nuclei"} <= {s.id for s in main}
-    assert not {"neun", "fields", "masks", "summarize"} & {s.id for s in main}  # "Run what's left" never queues them
-    assert all(BY_ID[s].stage == LEGACY and BY_ID[s].command for s in ("neun", "fields", "masks", "summarize"))  # still runnable
-    assert "legacy" in BY_ID["neun"].title and "v2" not in BY_ID["v2_proposals"].title
+    assert not {"neun", "fields", "masks", "summarize"} & set(BY_ID)  # the first detection's steps are gone
+    assert not [s.id for s in BY_ID.values() if "legacy" in s.title.lower()] and "v2" not in BY_ID["v2_proposals"].title
     assert depends_on(BY_ID["v2_measures"]) == ["v2_calls", "v2_outlines"]  # the tables wait for the outlines
 
 
 def test_job_argv():
     assert to_argv("nuclei", {"stain": ["AT8", "6E10"], "device": "mps", "shard_index": 0, "reverse": False}) == [
         "nuclei", "--stain", "AT8", "--stain", "6E10", "--device", "mps", "--shard-index", "0"]
-    assert to_argv("summarize", {"level": "core_id"}) == ["summarize", "--level", "core_id"]
+    assert to_argv("v2_calls", {"stain": ["NeuN"], "redo": True}) == ["v2", "calls", "--stain", "NeuN", "--redo"]
     assert to_argv("prepare_labels", {"stain": "AT8", "fields": 5, "session": ""}) == ["labels", "prepare", "--stain", "AT8", "--fields", "5"]
 
 
@@ -66,37 +66,39 @@ def test_queue_respects_step_order_and_the_budget(tmp_path, monkeypatch):
     scheduler, project = _queue(tmp_path, monkeypatch, queue.Budget(8, 1, 32))
     monkeypatch.setattr(queue.Scheduler, "_missing", lambda self, job, step: "")
     gpu = {"device": "cuda"}  # GPU jobs whatever this machine has (the default device is the CPU without one)
-    nuclei, neun, fields, masks = (scheduler.submit_step(project, step, gpu if step in ("nuclei", "masks") else {})
-                                   for step in ("nuclei", "neun", "fields", "masks"))
-    for job, when in zip((nuclei, neun, fields, masks), range(4)):
+    nuclei, proposals, calls, outlines = (scheduler.submit_step(project, step, gpu if step in ("nuclei", "v2_outlines") else {})
+                                          for step in ("nuclei", "v2_proposals", "v2_calls", "v2_outlines"))
+    for job, when in zip((nuclei, proposals, calls, outlines), range(4)):
         job.created = job.order = when
     scheduler._schedule()
-    assert [j.status for j in (nuclei, neun, fields, masks)] == ["running", "queued", "queued", "queued"]
-    assert "Find nuclei" in neun.waiting and "Find nuclei" in fields.waiting and "Nuclei" in fields.waiting
+    assert [j.status for j in (nuclei, proposals, calls, outlines)] == ["running", "queued", "queued", "queued"]
+    assert "Find nuclei" in proposals.waiting and "Find candidates" in calls.waiting and "Decide" in outlines.waiting
     assert nuclei.gpus == [0]
     nuclei.status = "finished"
-    scheduler._schedule()  # the GPU is free: plaques and tau (a light GPU job) go first; NeuN needs all 8 processors and waits
-    assert fields.status == "running" and neun.status == "queued" and "processors" in neun.waiting
-    assert masks.status == "queued" and "Detect NeuN" in masks.waiting
-    fields.status = "finished"
+    scheduler._schedule()  # Find candidates takes all 8 processors
+    assert proposals.status == "running" and calls.status == outlines.status == "queued"
+    proposals.status = "finished"
     scheduler._schedule()
-    assert neun.status == "running"
+    assert calls.status == "running" and outlines.status == "queued" and "Decide" in outlines.waiting
+    calls.status = "finished"
+    scheduler._schedule()
+    assert outlines.status == "running" and outlines.gpus == [0]
 
 
 def test_failed_step_skips_what_waits_for_it_and_missing_inputs_are_reported(tmp_path, monkeypatch):
     scheduler, project = _queue(tmp_path, monkeypatch)
-    export, qc, tiles, summarize = (scheduler.submit_step(project, step, {}) for step in ("export", "qc", "tiles", "summarize"))
-    for job, when in zip((export, qc, tiles, summarize), range(4)):
+    export, qc, tiles, download = (scheduler.submit_step(project, step, {}) for step in ("export", "qc", "tiles", "download_models"))
+    for job, when in zip((export, qc, tiles, download), range(4)):
         job.created = job.order = when
     scheduler._schedule()
     assert export.status == "skipped" and "Core table" in export.outcome["error"] and "Find cores" in export.outcome["error"]
     assert qc.status == tiles.status == "skipped" and "Export cores" in qc.outcome["error"]
-    assert summarize.status == "running"
+    assert download.status == "running"  # it needs nothing
 
-    calibrate, neun, nuclei = (scheduler.submit_step(project, step, {}) for step in ("calibrate", "neun", "nuclei"))
-    calibrate.created, neun.created, nuclei.created, calibrate.status = 10, 11, 12, "running"
+    calibrate, proposals, nuclei = (scheduler.submit_step(project, step, {}) for step in ("calibrate", "v2_proposals", "nuclei"))
+    calibrate.created, proposals.created, nuclei.created, calibrate.status = 10, 11, 12, "running"
     scheduler._ended(calibrate, 1)
-    assert calibrate.status == "failed" and neun.status == "skipped" and "Calibrate stain thresholds” failed" in neun.outcome["error"]
+    assert calibrate.status == "failed" and proposals.status == "skipped" and "Calibrate stain thresholds” failed" in proposals.outcome["error"]
     assert nuclei.status == "queued"
 
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 from pathlib import Path
 
 from stainid.jobs import JOB_ENV, JobStore, command_line_job
@@ -14,33 +13,6 @@ from stainid.project import CONFIG_NAME, load_project, write_default_config
 def _shard(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--shard-count", type=int, default=1)
-
-
-def _follow(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--follow", action="store_true",
-                        help="run alongside Find nuclei: detect each core image as soon as its nuclei exist, until all are done")
-
-
-def _fresh(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--fresh", action="store_true", help="move existing results aside and start over")
-
-
-def archive(path: Path) -> None:
-    """Move a results folder aside (never deleted) so a step can start over."""
-    if path.exists():
-        target = path.with_name(f"{path.name}_archived_{time.strftime('%Y%m%d-%H%M%S')}")
-        path.rename(target)
-        print(f"Previous results moved to {target}", flush=True)
-
-
-def archive_neun(folder: Path) -> None:
-    """Start NeuN over but keep its Cellpose cache (the slow part, which does not depend on the model)."""
-    target = folder.with_name(f"{folder.name}_archived_{time.strftime('%Y%m%d-%H%M%S')}")
-    for name in ("tiles", "provenance.json", "tile_features.csv", "objects.csv"):
-        if (folder / name).exists():
-            target.mkdir(exist_ok=True)
-            (folder / name).rename(target / name)
-    print(f"Previous NeuN results moved to {target}", flush=True)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -90,28 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--core", action="append", help="only this core image (repeat for several; a file with one core id per line works too)")
     _shard(p)
 
-    p = sub.add_parser("neun", help="NeuN neuron detection")
-    p.add_argument("--device", default="cpu")
-    p.add_argument("--threads", type=int, default=8)
-    p.add_argument("--batch-size", type=int, default=1)
-    p.add_argument("--merge", action="store_true", help="merge finished tiles into cohort tables")
-    _follow(p)
-    _fresh(p)
-    _shard(p)
-
-    p = sub.add_parser("fields", help="6E10 plaque and AT8 tau field pipelines")
-    p.add_argument("--stain", action="append", choices=("6E10", "AT8"))
-    _follow(p)
-    _fresh(p)
-    _shard(p)
-
-    p = sub.add_parser("masks", help="SAM object outlines for accepted objects")
-    p.add_argument("--stain", action="append", choices=("NeuN", "6E10", "AT8"))
-    p.add_argument("--device", default="cpu")
-    p.add_argument("--threads", type=int, default=4)
-    _fresh(p)
-    _shard(p)
-
     p = sub.add_parser("v2", help="v2 detection: proposals, calls, outlines and measures (outputs.v2); resumable, redoes what is outdated; "
                        "network: a network model's scores for stage 4 (GPU; only for a stain whose active model is a network); "
                        "white-matter: the algorithm's grey / white matter from the NeuN calls; grey-matter: the 6E10 / AT8 burdens "
@@ -139,14 +89,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", type=Path, default=None,
                    help="measures: write the tables into this folder instead of <outputs.v2>/measures (to compare a change)")
     _shard(p)
-
-    p = sub.add_parser("aggregate", help="core / donor-region feature tables for one kind of output")
-    p.add_argument("what", choices=("fields", "masks", "neun"))
-    p.add_argument("--level", choices=("sample_region_id", "core_id"), default="sample_region_id")
-    p.add_argument("--output", type=Path)
-
-    p = sub.add_parser("summarize", help="one results table with every stain (results_<level>.csv)")
-    p.add_argument("--level", choices=("sample_region_id", "core_id"), default="sample_region_id")
 
     p = sub.add_parser("labels", help="prepare candidate objects for labelling, import earlier label sets, or split an old label log")
     p.add_argument("action", choices=("prepare", "import", "store-from-pool", "split"),
@@ -327,42 +269,8 @@ def run(args: argparse.Namespace, project) -> None:
 
         run_nuclei(project, args.stain, args.device, args.batch_size, args.threads, args.shard_index, args.shard_count, args.workers,
                    _cores(args.core))
-    elif args.command == "neun":
-        from stainid.workflows.neun import follow_neun, merge_neun, run_neun
-
-        if args.merge:
-            for path in merge_neun(project):
-                print(path)
-            return
-        if args.fresh:
-            archive_neun(project.output("neun"))
-        if args.follow:
-            follow_neun(project, args.device, args.threads, args.shard_index, args.shard_count)
-        else:
-            run_neun(project, args.device, args.threads, args.batch_size, args.shard_index, args.shard_count)
-    elif args.command == "fields":
-        from stainid.workflows.fields import follow_fields, run_fields
-
-        if args.fresh:
-            archive(project.output("fields"))
-        (follow_fields if args.follow else run_fields)(project, args.stain or ["6E10", "AT8"], args.shard_index, args.shard_count)
-    elif args.command == "masks":
-        from stainid.workflows.masks import run_masks
-
-        for stain in args.stain or ["NeuN", "6E10", "AT8"]:
-            if args.fresh:
-                archive(project.output("masks") / stain)
-            run_masks(project, stain, args.device, args.threads, args.shard_index, args.shard_count)
     elif args.command == "v2":
         run_v2(args, project)
-    elif args.command == "aggregate":
-        from stainid.workflows.aggregate import aggregate_fields, aggregate_masks, aggregate_neun
-
-        {"fields": aggregate_fields, "masks": aggregate_masks, "neun": aggregate_neun}[args.what](project, args.level, args.output)
-    elif args.command == "summarize":
-        from stainid.workflows.aggregate import summarize_results
-
-        summarize_results(project, args.level)
     elif args.command == "labels":
         from stainid.labels.prepare import run
 

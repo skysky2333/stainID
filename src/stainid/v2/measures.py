@@ -644,6 +644,8 @@ def _attach_white(folder: Path, white_rows: list[dict], measured: dict[str, set]
 def write_measures(project, folder: Path | None = None) -> list[str]:
     """Stage 5: every table, from the core images whose calls exist (into `folder`, default `<outputs.v2>/measures`);
     grey matter only with `v2.white_matter.analysis: exclude` (the whole-core tables under `whole_core/`)."""
+    if not any(store.cores(project, stain) for stain in STAINS):
+        raise ValueError("No detection results yet: run the detection (Find candidates, then Decide) first")
     folder = Path(folder) if folder is not None else store.root(project) / "measures"
     folder.mkdir(parents=True, exist_ok=True)
     exclude = white_matter.excluded(project)

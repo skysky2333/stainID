@@ -307,13 +307,8 @@ one started there.
 | | Prepare fields for labelling | candidates for the older kinds of labelling session | `stainid labels prepare` |
 | | Train a model | train and compare a stain model from the labelling sessions you choose | `stainid train` |
 | | Check segmentation | how well detection finds and outlines the objects people outlined | `stainid score-segmentation` |
-| **Legacy (v1)** | Detect NeuN neurons (legacy v1) | the first detection: candidates + NeuN model | `stainid neun` |
-| | Detect plaques and tau (legacy v1) | the first detection: 6E10 plaques and morphotypes; AT8 tau+ neurons and threads | `stainid fields` |
-| | Outline objects (legacy v1) | Segment Anything outlines of the first detection's objects | `stainid masks` |
-| | Make results tables (legacy v1) | the first detection's tables (`data/analysis/results_*.csv`) | `stainid summarize` |
 
-*Run everything* (*Run what's left* on the Run page) runs the Set up, Detect and Results steps. The legacy (v1)
-detection steps are under *Advanced* on the Run page: still runnable one by one, never run by those buttons.
+*Run everything* (*Run what's left* on the Run page) runs the Set up, Detect and Results steps.
 [docs/webapp.md](docs/webapp.md) explains the queue, and [docs/pipelines.md](docs/pipelines.md) says what each step
 computes.
 

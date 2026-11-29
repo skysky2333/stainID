@@ -32,7 +32,7 @@ def sample_core(root: str, image_path: str, tiles: list[dict], stride: int = STR
     each tile's own area, cut with the context margin stage 2 uses (so the exclusion masks are the same); `values` leave
     the excluded pixels out (`leave_out`), `all` keep them (the sample as it was made before). `linear_contrast`: the
     project's `v2.proposals.linear_artifact_contrast`, so the linear-artifact mask is stage 2's."""
-    from stainid.pipelines.cohort_v1 import context_crop  # noqa: PLC0415
+    from stainid.imaging.core_images import context_crop  # noqa: PLC0415
     from stainid.v2.field import Field  # noqa: PLC0415
 
     kept, everything, tissue_px, excluded_px = [], [], 0, 0

@@ -22,11 +22,10 @@ from PIL import Image
 
 from stainid import candidates as store
 from stainid.imaging.color import rgb_to_hed
-from stainid.imaging.core_images import open_image
+from stainid.imaging.core_images import context_crop, open_image
 from stainid.masks import clicks
 from stainid.masks.objects import AREA_LIMITS_UM2, MASK_RULES, ring_contrast, shape_features
 from stainid.masks.sam import window_origin
-from stainid.pipelines.cohort_v1 import context_crop
 from stainid.v2 import manifest
 from stainid.v2.params import params, stage_params
 

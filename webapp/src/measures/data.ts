@@ -21,7 +21,7 @@ export const reasonCounts = (counts: Record<string, number>) => Object.entries(c
 export const DONOR_REGION_TABLE = 'results_donor_region.csv'
 export const CORE_TABLE = 'results_core.csv'
 /** The main tables a project's Results page shows: those of the staged detection ("Make results tables", v2/measures)
- *  when it made them, else the first detection's (legacy v1). */
+ *  when it made them, else the project's own results tables (a project made before it). */
 export function mainTables(names: string[]): { donorRegion: string; core: string } {
   const v2 = 'v2/measures/'
   return names.includes(v2 + DONOR_REGION_TABLE) ? { donorRegion: v2 + DONOR_REGION_TABLE, core: v2 + CORE_TABLE } : { donorRegion: DONOR_REGION_TABLE, core: CORE_TABLE }

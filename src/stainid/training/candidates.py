@@ -12,9 +12,8 @@ from functools import cached_property
 import numpy as np
 from PIL import Image
 
-from stainid.imaging.core_images import open_image
+from stainid.imaging.core_images import context_crop, open_image
 from stainid.imaging.tissue import fold_mask, linear_artifact_mask
-from stainid.pipelines.cohort_v1 import context_crop
 from stainid.project import Project
 from stainid.tables import save_npz_atomic
 from stainid.workflows import calibration_table

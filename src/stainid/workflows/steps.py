@@ -95,9 +95,6 @@ def _state(done: int, total: int, unit: str, note: str = "", outdated: bool = Fa
     return {"state": state, "done": done, "total": total, "unit": unit, "note": note, "outdated": outdated}
 
 
-def _made_with_other_model(project: Project, output: str, recorded: Callable[[dict], dict], current: dict) -> bool:
-    path = project.output(output) / "provenance.json"
-    return path.exists() and recorded(json.loads(path.read_text())) != current
 
 
 def _tiles(project: Project, stains: set[str]) -> list[dict[str, str]]:
@@ -174,16 +171,10 @@ def _nuclei_file(tile: dict) -> str:
     return f"{tile['tile_id']}.npz"
 
 
-def _neun_file(tile: dict) -> str:
-    return f"{tile['tile_id']}_features.csv"
 
 
-def _field_file(tile: dict) -> str:
-    return f"{tile['core_id']}_{tile['stain']}_features.csv"
 
 
-def _mask_file(tile: dict) -> str:
-    return f"{tile['core_id']}_{tile['stain']}_objects.csv"
 
 
 def _nuclei_status(project: Project) -> dict:
@@ -192,31 +183,12 @@ def _nuclei_status(project: Project) -> dict:
                   "NeuN and AT8 detection need these outlines; 6E10 uses them for plaque-niche features")
 
 
-def _neun_status(project: Project) -> dict:
-    names = _expected(project, {"NeuN"}, _neun_file)
-    outdated = _made_with_other_model(project, "neun", lambda r: {"neun": str(Path(r["neun_model_bundle"]).resolve())},
-                                      {"neun": str(project.model("neun").resolve())})
-    return _state(_count_files(project.output("neun") / "tiles", names), len(names), "tiles", outdated=outdated)
 
 
-def _fields_status(project: Project) -> dict:
-    names = _expected(project, {"6E10", "AT8"}, _field_file)
-    outdated = _made_with_other_model(project, "fields", lambda r: {k: str(project.locate(v)) if isinstance(v, str) else v for k, v in r.items()},
-                                      {k: str(project.model(k)) for k in ("amyloid", "tau")})
-    return _state(_count_files(project.output("fields") / "parts", names), len(names), "core images", outdated=outdated)
 
 
-def _masks_status(project: Project) -> dict:
-    per_stain = {s: _expected(project, {s}, _mask_file) for s in STAINS}
-    done = sum(_count_files(project.output("masks") / s / "parts", names) for s, names in per_stain.items())
-    return _state(done, sum(map(len, per_stain.values())), "core images")
 
 
-def _summary_status(project: Project) -> dict:
-    tables = [project.output("tables") / f"results_{level}.csv" for level in ("donor_region", "core")]
-    made = [len(_rows(t)) for t in tables]
-    note = " · ".join(f"{n} {unit}" for n, unit in zip(made, ("donor-regions", "cores")) if n)
-    return _state(1 if any(made) else 0, 1, "table", note)
 
 
 def _labels_status(project: Project) -> dict:
@@ -256,7 +228,6 @@ def _segmentation_status(project: Project) -> dict:
 
 
 DETECT, RESULTS = "2 · Detect", "3 · Results"
-LEGACY = "Legacy (v1)"  # the first detection: still runnable (Run page, Advanced), never by "Run what's left"
 MAIN_STAGES = ("1 · Set up", DETECT, RESULTS)  # the stages "Run what's left" runs
 
 
@@ -416,11 +387,6 @@ RESOURCES = {r.id: r for r in (
              "from them.", lambda p: p.analysis_tiles()),
     Resource("calibration", "Stain thresholds", "One brown-stain (DAB) threshold per slide.", lambda p: p.input("calibration")),
     Resource("nuclei", "Nuclei", "Every cell nucleus found by Cellpose, one file per tile.", lambda p: p.output("nuclei")),
-    Resource("neun_results", "NeuN results (legacy v1)", "Neuron detections and per-tile counts of the first detection.", lambda p: p.output("neun")),
-    Resource("field_results", "6E10 / AT8 results (legacy v1)", "Plaque and tau detections and per-tile measurements of the first detection.", lambda p: p.output("fields")),
-    Resource("mask_results", "Object outlines (legacy v1)", "An outline and shape measurements for every object of the first detection.", lambda p: p.output("masks")),
-    Resource("results", "Results table (legacy v1)", "The first detection's results: one row per donor and brain region (results_donor_region.csv).",
-             lambda p: p.output("tables") / "results_donor_region.csv"),
     Resource("model_neun", "NeuN model", "Decides which candidate objects are neurons.", lambda p: p.model("neun"),
              setting="models.neun", format="A model bundle file (.joblib) made by stainID's training. Train one on the Models page from objects you label, "
                                         "or choose a bundle someone shared with you (for example the one used for a published study)."),
@@ -457,8 +423,6 @@ RESOURCES = {r.id: r for r in (
 
 SHARD = (Option("shard_index", "Part", "number", 0, "Split a long run over several processes: this process runs part N …", advanced=True),
          Option("shard_count", "of parts", "number", 1, "… of this many parts (1 = everything in one go).", advanced=True))
-FRESH = Option("fresh", "Start over", "bool", False, "Move existing results aside (nothing is deleted) and run everything again. "
-               "Use this after switching to a different model.", advanced=True)
 DEVICE = Option("device", "Processor", "select", GPU, "mps = Apple GPU (Apple-silicon Macs), cuda = NVIDIA GPU, cpu works everywhere but is slower.",
                 ("cpu", "mps", "cuda"))
 
@@ -532,32 +496,6 @@ STEPS = (
           Option("workers", "Tiles at once", "number", 2, "Two tiles in flight keep the GPU busy while the other one's CPU steps run.",
                  advanced=True), *SHARD),
          heavy=True, duration="about 90 s per tile on a Mac GPU, 4 s with CUDA", status=_nuclei_status),
-    Step("neun", LEGACY, "Detect NeuN neurons (legacy v1)", "The first detection of NeuN neurons, before the staged detection.",
-         "Candidates come from brown-stain contours and the Cellpose cells of Find nuclei (computed here for tiles that have none yet); "
-         "the NeuN model scores each one with its shape, stain and 55 µm neighbourhood.",
-         ("tiles", "calibration", "model_neun", "model_cellpose"), ("neun_results",), ("neun",),
-         (Option("device", "Processor", "select", "cpu", "Only matters for tiles without Find nuclei outlines. cpu reproduces published results exactly; mps / cuda (GPU) are faster but Cellpose "
-                 "outlines can differ slightly.", ("cpu", "mps", "cuda")),
-          Option("threads", "CPU threads", "number", 8, advanced=True), FRESH, *SHARD),
-         heavy=True, view="/cohort", duration="seconds per tile once Find nuclei has run", status=_neun_status, uses=("nuclei",)),
-    Step("fields", LEGACY, "Detect plaques and tau (legacy v1)", "The first detection of 6E10 plaques and AT8 tau+ neurons and threads.",
-         "6E10: segments deposits, keeps real plaques with the 6E10 model and sorts them into compact and diffuse. AT8: finds tau+ neurons "
-         "around nuclei and traces neuropil threads, so run Find nuclei for AT8 first (AT8 cores without nuclei are skipped).",
-         ("tiles", "calibration", "model_amyloid", "model_tau"), ("field_results",), ("fields",),
-         (Option("stain", "Stains", "stains", ["6E10", "AT8"], choices=("6E10", "AT8")), FRESH, *SHARD),
-         heavy=True, view="/cohort", duration="about 1 minute per core", status=_fields_status, uses=("nuclei", "model_phikon")),
-    Step("masks", LEGACY, "Outline objects (legacy v1)", "Segment Anything outlines of the first detection's objects.",
-         "Adds precise size and shape measurements (area, roundness, dense cores). Optional: the main counts do not need it.",
-         ("model_sam",), ("mask_results",), ("masks",),
-         (Option("stain", "Stains", "stains", ["NeuN", "6E10", "AT8"], "Stains without detections yet are skipped.", ("NeuN", "6E10", "AT8")),
-          DEVICE, FRESH, *SHARD),
-         heavy=True, view="/cohort", duration="about 1 minute per core", status=_masks_status, uses=("neun_results", "field_results")),
-    Step("summarize", LEGACY, "Make results tables (legacy v1)", "The results tables of the first detection, one row per donor and brain region.",
-         "Sums counts and areas over tiles and replicate cores before dividing, so every density is area-weighted. Writes "
-         "results_donor_region.csv (and per-core tables) that open in Excel, R or Python.",
-         (), ("results",), ("summarize",),
-         (Option("level", "One row per", "select", "sample_region_id", "donor-region (recommended) or single core.", ("sample_region_id", "core_id")),),
-         view="/results", duration="about a minute", status=_summary_status, uses=("neun_results", "field_results", "mask_results")),
     Step("v2_proposals", DETECT, "Find candidates", "Propose every stained object in each core, generously, and measure it.",
          "Reads each core image once and proposes candidates from several brown-stain thresholds, the local background and the "
          "Find nuclei cells (it never runs Cellpose again), splits merged neurons, and saves every candidate with its outline and "
@@ -617,7 +555,7 @@ STEPS = (
          heavy=True, view="/results", duration="about a second per 50 objects (several core images at once)", status=_radiomics_status),
     Step("v2_measures", RESULTS, "Make results tables", "Count and measure from the calls, per core and per donor-region.",
          "Writes the results tables (and the tables the R analyses read) from the saved candidates, calls, outlines and thread "
-         "skeletons, under the v2 folder (v2/measures); the legacy results tables are not touched.",
+         "skeletons, under the v2 folder (v2/measures).",
          ("v2_calls",), ("v2_measures",), ("v2", "measures"), (), view="/results", duration="a few minutes", uses=("v2_outlines",),
          status=_measures_status, uses_when=_texture_inputs),
     Step("download_models", "Models", "Download public models", "Fetch the Cellpose-SAM, Segment Anything and Phikon weights.",
@@ -649,15 +587,15 @@ STEPS = (
     Step("score_segmentation", "Models", "Check segmentation", "Measure how well detection finds and outlines objects.",
          "Compares objects outlined completely (a dataset's expert polygons, or an older “Outline every object” session) with every candidate the "
          "detection step proposes and with the objects it counts: how many are found, never proposed, cut into pieces or merged, and how "
-         "well the outlines fit. Finds the candidates of the check's fields first where that has not been done (10–30 s per field).",
+         "well the outlines fit. The candidates and calls are the candidate store's, drawn for each of the check's fields first where "
+         "that has not been done since the store last changed.",
          ("tiles", "calibration"), ("segmentation_check",), ("score-segmentation",),
          (Option("stain", "Stain", "select", "all", choices=("all", *STAINS)),
           Option("session", "Sessions", "text", "", "Only these outline sessions (session IDs). Empty: every one.", advanced=True),
           Option("proposals_only", "Only find the candidates", "bool", False, "Find the candidates of the check's fields, without scoring.", advanced=True),
-          Option("redo", "Find the candidates again", "bool", False, "Find the candidates of every field again (after the detection's "
-                 "segmentation changed).", advanced=True)),
-         view="/models", duration="seconds; 10–30 s per field the first time", status=_segmentation_status,
-         uses=("label_store", "field_results", "neun_results", "mask_results", "nuclei", "model_cellpose"), waits_for_uses=False),
+          Option("redo", "Draw the candidates again", "bool", False, "Draw the candidates of every field again from the store.", advanced=True)),
+         view="/models", duration="seconds", status=_segmentation_status,
+         uses=("label_store", "v2_calls", "v2_outlines"), waits_for_uses=False),
 )
 BY_ID = {s.id: s for s in STEPS}
 _NO_MORE_USES = BY_ID["slides"].uses_when

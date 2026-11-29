@@ -20,7 +20,6 @@ const PURPOSE: Record<string, string> = {
   neun: 'Decides which objects on NeuN slides are neurons.', amyloid: 'Decides which 6E10 deposits are plaques, and whether compact or diffuse.',
   tau: 'Decides which AT8 objects are tau+ neurons (tangles and pretangles).',
 }
-const DETECT_STEP: Record<string, string> = { NeuN: 'Detect NeuN neurons', '6E10': 'Detect plaques and tau', AT8: 'Detect plaques and tau' }
 const DETAILS: Record<string, string> = {
   n_features: 'measurements per object', training_labels: 'training labels', training_n: 'training labels', training_positive_n: 'positive labels',
   probability_threshold: 'counts an object at probability ≥', context_threshold: 'counts an object at probability ≥', identity_threshold: 'counts a plaque at probability ≥',
@@ -191,8 +190,8 @@ function StainModel({ info, versions, versionsLoading, job, otherTraining, label
         <ConfirmDialog title={`Use the ${stain} model trained ${day(asking.created)}?`} confirm="Switch model" onClose={() => setAsking(null)} onConfirm={() => use(asking)}>
           {quality(asking.new_model) && <p>Its test score: <b>{quality(asking.new_model)!.word}</b> — <QualityLine m={asking.new_model} stain={stain} d={asking.person_added?.detection} />.
             {inUse && <> The model in use: <QualityLine m={inUse.new_model} stain={stain} d={inUse.person_added?.detection} />.</>}</p>}
-          <p>New detections use it from now on. Results you already have stay as they are; to redo them with this model, run “{DETECT_STEP[stain]}” again
-            on the <Link to="/workflow">Run</Link> page with “Start over”. You can switch back at any time.</p>
+          <p>Detection uses it from now on: the cores it has already called count as outdated, and “Decide” (or “Run what’s left” on
+            the <Link to="/workflow">Run</Link> page) calls them again with it. You can switch back at any time.</p>
         </ConfirmDialog>
       )}
     </section>

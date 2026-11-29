@@ -47,7 +47,7 @@ def _wait(condition, seconds: float = 20.0) -> None:
 
 def test_store_round_trip_and_tolerates_old_and_broken_records(tmp_path):
     store = JobStore(tmp_path / "jobs")
-    job = Job(id="20260101-000000-abcdef", workflow="summarize", options={"level": "core_id"}, argv=["summarize"], source=COMMAND_LINE)
+    job = Job(id="20260101-000000-abcdef", workflow="v2_measures", options={"out": "elsewhere"}, argv=["v2", "measures", "--out", "elsewhere"], source=COMMAND_LINE)
     store.save(job)
     old = {"id": "20250101-000000-000000", "workflow": "qc", "options": {}, "argv": ["qc"], "status": "finished", "future_field": 1}
     (store.dir / f"{old['id']}.json").write_text(json.dumps(old))
@@ -88,7 +88,7 @@ def _zombie(pid: int) -> bool:
 def test_restarted_server_finishes_adopted_jobs_with_their_real_exit_code(tmp_path, monkeypatch):
     root = _project(tmp_path)
     store = JobStore(queue.queue_dir())
-    ended, running = Job(id="1-ended", workflow="summarize", options={}, argv=["summarize"]), Job(id="2-running", workflow="qc", options={}, argv=["qc"])
+    ended, running = Job(id="1-ended", workflow="v2_measures", options={}, argv=["v2", "measures"]), Job(id="2-running", workflow="qc", options={}, argv=["qc"])
     gone = Job(id="0-gone", workflow="export", options={}, argv=["export"])
     script = "import sys, time; time.sleep(float(sys.argv[1])); sys.exit(int(sys.argv[2]))"
     processes = {}
@@ -116,7 +116,7 @@ def test_app_job_runs_through_the_runner(tmp_path, monkeypatch):
     root = _project(tmp_path)
     monkeypatch.setenv("PYTHONPATH", SRC)
     scheduler = _scheduler(monkeypatch)
-    job = scheduler.submit_step(load_project(root), "summarize", {})
+    job = scheduler.submit_step(load_project(root), "v2_measures", {})
     scheduler._schedule()
     assert job.status == "running" and job.log_file
     _wait(lambda: (scheduler._reap(), job.status != "running")[1])
@@ -127,16 +127,16 @@ def test_command_line_run_registers_in_the_shared_list(tmp_path):
     root = _project(tmp_path)
     log = tmp_path / "run.log"
     with log.open("w") as out:
-        done = subprocess.run([sys.executable, "-m", "stainid.cli", "--project", str(root), "summarize", "--level", "core_id"],
+        done = subprocess.run([sys.executable, "-m", "stainid.cli", "--project", str(root), "v2", "measures"],
                               stdout=out, stderr=subprocess.STDOUT, env=_env())
     assert done.returncode == 1
     [job] = JobStore(queue.queue_dir()).all()
-    assert job.source == COMMAND_LINE and job.workflow == "summarize" and job.argv == ["summarize", "--level", "core_id"]
-    assert job.options == {"level": "core_id"} and job.status == "failed" and job.returncode == 1
+    assert job.source == COMMAND_LINE and job.workflow == "v2_measures" and job.argv == ["v2", "measures"]
+    assert job.options == {} and job.status == "failed" and job.returncode == 1
     assert job.project == str(root.resolve()) and job.klass == "pipeline"
     assert Path(job.log_file) == log and "No detection results yet" in job.outcome["error"]
 
-    subprocess.run([sys.executable, "-m", "stainid.cli", "--project", str(root), "summarize"], capture_output=True, env={**_env(), JOB_ENV: "x"})
+    subprocess.run([sys.executable, "-m", "stainid.cli", "--project", str(root), "v2", "measures"], capture_output=True, env={**_env(), JOB_ENV: "x"})
     subprocess.run([sys.executable, "-m", "stainid.cli", "--project", str(root), "info"], capture_output=True, env=_env())
     assert len(JobStore(queue.queue_dir()).all()) == 1  # started by the queue, or not a workflow step: not registered
 
@@ -146,7 +146,7 @@ def test_command_line_run_holds_back_conflicting_queued_jobs_and_counts_in_the_b
     project = load_project(root)
     started = []
     scheduler = _scheduler(monkeypatch, started, queue.Budget(8, 1, 32))
-    queued = scheduler.submit_step(project, "neun", {})
+    queued = scheduler.submit_step(project, "v2_proposals", {})
     with command_line_job(scheduler.store, "nuclei", {}, ["nuclei", "--stain", "NeuN"], project) as outside:
         scheduler.refresh()
         assert scheduler.jobs[outside.id].source == COMMAND_LINE
@@ -199,4 +199,4 @@ def test_preparing_labels_does_not_wait_for_a_long_detection_run():
     prepare = BY_ID["prepare_labels"]
     assert not prepare.heavy
     assert wait_reason(BY_ID["nuclei"], prepare) == ""
-    assert wait_reason(BY_ID["nuclei"], BY_ID["neun"]) != ""  # detection steps still wait for the nuclei they use
+    assert wait_reason(BY_ID["nuclei"], BY_ID["v2_proposals"]) != ""  # detection steps still wait for the nuclei they use

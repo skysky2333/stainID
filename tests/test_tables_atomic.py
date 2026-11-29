@@ -16,7 +16,7 @@ def test_write_text_atomic_never_exposes_partial_text(tmp_path):
 def test_stale_neun_claims_are_taken_over(tmp_path):
     import os
 
-    from stainid.stains.neun.pipeline import claim_field
+    from stainid.tables import claim_field
 
     claim = tmp_path / "T.claim"
     assert claim_field(claim) and claim.read_text() == str(os.getpid())

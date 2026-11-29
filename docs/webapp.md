@@ -150,9 +150,6 @@ project without saved maps uses the rule under *Map → Advanced* (`sample_regio
   Advanced → Outline shown for each stain* sets which outline each stain shows first, its stain outline or Segment
   Anything's (`v2.outlines.default_outline`; NeuN Segment Anything, 6E10 and AT8 the stain outline); changing it only
   puts the candidate tables together again, Segment Anything does not run again.
-- **Legacy detection (v1)** (folded, under the stages): the first detection (*Detect NeuN neurons*, *Detect plaques and
-  tau*, *Outline objects*, *Make results tables*, each marked *legacy v1*). Still runnable one by one; never run by
-  *Run what's left* or *Run everything*.
 - **Preparing fields ahead** (the queue's last line, the lowest priority of all): while the computer is idle the app
   makes the open sessions' fields ready, so that none opens cold. First the cores people have open or opened in the
   last hours, then each session's next fields, the admin pages' caches, then every other unfinished field in session
@@ -193,12 +190,12 @@ waiting for it are skipped too, instead of failing one after another.
 
 Steps keep running when the browser is closed, and when stainID itself is stopped: started again, it picks up the steps
 still running and records how each one ended. A step that was stopped can be run again and continues where it stopped.
-When you switch to a different stain model, the detection steps made with the old one are marked **Made with an older
-model** until you run them again with *Start over* (under Advanced options).
+When you switch to a different stain model, the core images *Decide* called with the old one count as out of date, and
+running *Decide* again (or *Run what's left*) calls only those again.
 
 ### Steps run from the command line
 
-Every step is also a `stainid` command (the job list shows it under each job, e.g. `stainid neun --threads 8`).
+Every step is also a `stainid` command (the job list shows it under each job, e.g. `stainid v2 calls --stain NeuN`).
 Running one in a terminal puts it in the same job list, with a small **command line** tag:
 
 ```bash
@@ -654,6 +651,5 @@ records the sessions it learned from:
   --no-extra-projects` (or *Only this project's labels* under the step's Advanced options) fits on this project's labels only.
 
 The model is saved to `outputs.trained_models/<stain>_<time>/bundle.joblib` with `report.json`. It is used only after
-you press *Use this model*, which sets `models.<neun|amyloid|tau>` in `stainid.yaml`. Detection steps never mix
-results from two models: run them again with *Start over*, which moves the old results aside, then *Make results
-tables* again.
+you press *Use this model*, which sets `models.<neun|amyloid|tau>` in `stainid.yaml`. The calls never mix two models: the
+core images called with the old one count as out of date until *Decide* calls them again, then *Make results tables*.

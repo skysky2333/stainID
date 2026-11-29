@@ -82,7 +82,7 @@ def test_each_request_sees_its_own_project(server):
     assert server.get(f"{a}/setup/map").json()["tmas"][0]["tma"] == "1" and server.get(f"{b}/setup/map").json()["tmas"][0]["tma"] == "7"
     assert server.put(f"{a}/project/config", json={"changes": {"tma": {"prefix": "BRC-"}}}).status_code == 200
     assert server.get(f"{a}/project").json()["tma_prefix"] == "BRC-" and server.get(f"{b}/project").json()["tma_prefix"] == "LIP-"
-    job = server.post(f"{b}/jobs", json={"workflow": "summarize", "options": {}}).json()
+    job = server.post(f"{b}/jobs", json={"workflow": "v2_measures", "options": {}}).json()
     assert [j["id"] for j in server.get(f"{b}/jobs").json()] == [job["id"]] and server.get(f"{a}/jobs").json() == []
     record = json.loads((queue.queue_dir() / f"{job['id']}.json").read_text())  # one queue for every project
     assert record["project"] == str(server.roots["b"].resolve()) and record["project_name"] == "Study B"
@@ -146,13 +146,13 @@ def test_projects_share_one_budget(tmp_path, monkeypatch):
     started = []
     monkeypatch.setattr(queue.Scheduler, "_missing", lambda self, job, step: "")
     monkeypatch.setattr(queue.Scheduler, "_start", lambda self, job, gpus: (started.append((job.project_name, job.workflow)), setattr(job, "status", "running")))
-    scheduler = queue.Scheduler(tmp_path / "queue", budget=queue.Budget(5, 1, 32))
+    scheduler = queue.Scheduler(tmp_path / "queue", budget=queue.Budget(6, 1, 32))  # nuclei 4 + measures 2; export (4) waits
     a, b = (load_project(_project(tmp_path / name, title)) for name, title in (("a", "Study A"), ("b", "Study B")))
     first = scheduler.submit_step(a, "nuclei", {"device": "cuda"})  # a GPU job whatever this machine has
     waiting = scheduler.submit_step(b, "export", {})
-    light = scheduler.submit_step(b, "summarize", {})
+    light = scheduler.submit_step(b, "v2_measures", {})
     scheduler._schedule()
-    assert started == [("Study A", "nuclei"), ("Study B", "summarize")] and light.status == "running"
+    assert started == [("Study A", "nuclei"), ("Study B", "v2_measures")] and light.status == "running"
     assert waiting.status == "queued" and "processors" in waiting.waiting
     first.status = "finished"
     scheduler._schedule()

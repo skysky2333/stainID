@@ -7,13 +7,10 @@ import { CommandLineTag, ErrorNote, Progress, StatusBadge, withError } from './c
 
 /** The three stages of the analysis, as the server names them, and the words the app shows for them. */
 export const MAIN_STAGES = ['1 · Set up', '2 · Detect', '3 · Results']
-/** The first detection (v1): still runnable from the Run page (under Advanced), never by “Run what’s left”. */
-export const LEGACY_STAGE = 'Legacy (v1)'
 export const STAGE: Record<string, { name: string; about: string }> = {
   '1 · Set up': { name: 'Set up', about: 'Slides, cores, TMA maps, tiles and stain thresholds' },
   '2 · Detect': { name: 'Detect', about: 'Nuclei, then every candidate, detection’s call on it and its outline, core by core' },
   '3 · Results': { name: 'Results', about: 'One table row per donor and brain region' },
-  [LEGACY_STAGE]: { name: 'Legacy detection (v1)', about: 'The first detection and its tables: still runnable, not run by “Run what’s left”' },
 }
 /** Steps the results do not need (they never count as “left to run”). */
 export const OPTIONAL = new Set<string>()

@@ -181,18 +181,6 @@ def test_the_image_list_keeps_its_files_relative(tmp_path):
     assert resolve(project, rows[0]) == image
 
 
-def test_a_model_kept_in_full_before_is_the_same_model_now(tmp_path):
-    from stainid.workflows.fields import check_models
-
-    project = _study(tmp_path)
-    model = tmp_path / "models" / "bundle.joblib"
-    record = tmp_path / "study" / "provenance.json"
-    record.write_text(json.dumps({"amyloid": str(model)}))  # as written before
-    check_models(project, record, {"amyloid": model})
-    with pytest.raises(ValueError, match="different model"):
-        check_models(project, record, {"amyloid": tmp_path / "models" / "other.joblib"})
-
-
 def test_a_folder_chosen_in_the_app_is_kept_relative(tmp_path, monkeypatch):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient

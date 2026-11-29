@@ -308,9 +308,8 @@ def run_model(name: str, outliner, project, tiles: pd.DataFrame, frame: pd.DataF
     import torch
 
     from stainid.imaging.color import rgb_to_hed
-    from stainid.imaging.core_images import open_image
+    from stainid.imaging.core_images import context_crop, open_image
     from stainid.masks.sam import window_origin
-    from stainid.pipelines.cohort_v1 import context_crop
     from stainid.v2.outlines import _polygon, choose
     from stainid.v2.params import params
 

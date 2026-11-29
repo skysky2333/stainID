@@ -58,10 +58,7 @@ models:
 
 outputs:
   qc: data/qc
-  neun: data/analysis/cohort_neun
-  fields: data/analysis/cohort_v3
   nuclei: data/analysis/tile_nuclei
-  masks: data/analysis/cohort_object_masks
   v2: data/analysis/v2      # the staged (v2) detection and its candidate store: pipeline_v2.md
   tables: data/analysis
   reviews: data/annotations
@@ -139,10 +136,7 @@ found by *Find cores* already listed.
 | Folder | Content |
 |---|---|
 | `outputs.nuclei` | `<tile_id>.npz`: Cellpose-SAM label image (field + context), every stain; NeuN, AT8 and 6E10 detection read it |
-| `outputs.neun` | `tiles/<tile_id>_{features,objects}.csv`; merged `tile_features.csv`, `objects.csv` |
-| `outputs.fields` | `parts/<core>_<stain>_{features,objects}.csv`: 6E10 plaques, AT8 tau neurons and field summaries |
-| `outputs.masks` | per-core SAM outlines and shape features |
-| `outputs.tables` | `results_<level>.csv` (every stain in one table) and `neun_`, `fields_`, `masks_<level>.csv` (level = `donor_region` or `core`) |
+| `outputs.tables` | the folder of the study's own tables (the calibration, the tile tables, `segmentation_benchmark/`, the R analyses' tables); the results tables are under `outputs.v2` (`measures/`) |
 | `outputs.qc` | `grids/<slide>.jpg`: the fitted core grid on every slide; `grids/<slide>.json`: the grid size, how it was chosen, how well it fits (and whether someone marked it as right); `grids/previews/<slide>.jpg`: the plain slide picture behind the core thumbnails |
 | `outputs.trained_models` | `<stain>_<time>/bundle.joblib` and `report.json` for every model trained in the app |
 | `outputs.v2` | the staged detection: `proposals/`, `calls/`, `outlines/`, `measures/` (the results tables made from the calls), `manifests/<stage>/<stain>/<core>.json` (what each core was made from, for out-of-date detection) and `candidates/<stain>/<core>.csv.gz`, the candidate store the viewer and the annotation rounds read; see [pipeline_v2.md](pipeline_v2.md) |

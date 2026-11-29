@@ -9,10 +9,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from stainid.imaging.core_images import open_image
+from stainid.imaging.core_images import context_crop, open_image
 from stainid.jobs import units
 from stainid.nuclei import CELLPOSE_SETTINGS, cellpose_masks, load_cellpose
-from stainid.pipelines.cohort_v1 import context_crop
 from stainid.project import Project
 from stainid.tables import file_names, read_csv, save_npz_atomic
 

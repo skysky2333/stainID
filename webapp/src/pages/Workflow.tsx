@@ -4,7 +4,7 @@ import type { Job, ResourceInfo, SetupOverview, SlideRow, SlidesInfo, Step, Step
 import { api, apiUrl, queueText, runStep } from '../api'
 import { CommandLineTag, Empty, ErrorNote, FilePicker, HelpBox, Loaded, OptionField, PageHead, PathLine, Progress, StatusBadge, Term, timeAgo, withError } from '../components'
 import { useFetch } from '../hooks'
-import { LEGACY_STAGE, MAIN_STAGES, OPTIONAL, PipelineMap, STAGE, duration, groupState, isActive, runFacts, runningText, stepState, stopJobs } from '../pipeline'
+import { MAIN_STAGES, OPTIONAL, PipelineMap, STAGE, duration, groupState, isActive, runFacts, runningText, stepState, stopJobs } from '../pipeline'
 import { useProject } from '../project'
 import { QueuePanel } from '../queue/QueuePanel'
 import { Advanced } from '../setup/parts'
@@ -13,14 +13,13 @@ import { SlideTable, slideProblems } from '../slides'
 export { MAIN_STAGES, stepState }
 
 /** The Run page: the flow chart of the analysis at the top (click a step for its details), one button for everything
- *  that is left, then every step by stage; the first detection (legacy v1) under Advanced. */
+ *  that is left, then every step by stage. */
 export default function Workflow() {
   const steps = useFetch<Step[]>('/api/steps', 3000)
   const setup = useFetch<SetupOverview>('/api/setup', 8000)
   const { hash } = useLocation()
   const [chosen, setChosen] = useState<string | null>(null)
   const list = (steps.data ?? []).filter((s) => MAIN_STAGES.includes(s.stage))
-  const legacy = (steps.data ?? []).filter((s) => s.stage === LEGACY_STAGE)
   const picked = list.find((s) => s.id === chosen)
   useEffect(() => {
     if (hash && steps.data) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -53,13 +52,6 @@ export default function Workflow() {
               </ul>
             </HelpBox>
             {MAIN_STAGES.map((stage) => <StageSection key={stage} stage={stage} steps={list.filter((s) => s.stage === stage)} onChanged={refresh} />)}
-            {legacy.length > 0 && (
-              <details className="advanced legacy-steps" open={legacy.some((s) => hash === `#${s.id}` || isActive(s.job?.status))}>
-                <summary><span>Legacy detection (v1)</span><span className="muted small"> · the first detection and its results tables: still runnable, never run by
-                  “Run what’s left”</span></summary>
-                <div className="advanced-body"><StageSection stage={LEGACY_STAGE} steps={legacy} onChanged={refresh} /></div>
-              </details>
-            )}
           </>
         )}
       </Loaded>
@@ -146,15 +138,14 @@ function StageSection({ stage, steps, onChanged }: { stage: string; steps: Step[
   )
 }
 
-function initialValues(options: StepOption[], outdated: boolean): Record<string, unknown> {
-  return Object.fromEntries(options.map((o) => [o.key, o.key === 'fresh' && outdated ? true : o.default]))
+function initialValues(options: StepOption[]): Record<string, unknown> {
+  return Object.fromEntries(options.map((o) => [o.key, o.default]))
 }
 
 /** One step: where it stands and its main button; opened, what it needs and makes, its options and its log. */
 export function StepCard({ step, onChanged, anchor = true, startOpen = false }: { step: Step; onChanged: () => void; anchor?: boolean; startOpen?: boolean }) {
   const optionsKey = JSON.stringify(step.options)
-  const outdated = Boolean(step.progress.outdated)
-  const defaults = useMemo(() => initialValues(JSON.parse(optionsKey) as StepOption[], outdated), [optionsKey, outdated])
+  const defaults = useMemo(() => initialValues(JSON.parse(optionsKey) as StepOption[]), [optionsKey])
   const [values, setValues] = useState<Record<string, unknown>>(defaults)
   useEffect(() => setValues(defaults), [defaults])
   const [log, setLog] = useState(false)
@@ -174,7 +165,6 @@ export function StepCard({ step, onChanged, anchor = true, startOpen = false }: 
   const changed = JSON.stringify(values) !== JSON.stringify(defaults)
 
   const run = (options: Record<string, unknown>) => withError(async () => {
-    if (options.fresh && !window.confirm(`Start “${step.title}” over?\n\nIts existing results are moved aside (nothing is deleted) and the step runs on everything again.`)) return
     setBusy(true)
     try { await runStep(step.id, options); onChanged() } finally { setBusy(false) }
   }, setError)
@@ -281,8 +271,7 @@ function StepNotes({ step, state, parts, blocked, onDetails }: { step: Step; sta
         <div className="warning-note">{step.progress.note || 'Some cores are out of date.'} Something they were made from changed since (a
           setting, a model, or an earlier step). Run the step again: it redoes only those cores.</div>
       ) : (
-        <div className="warning-note">These results were made with a different model than the one in use now. Run the step again to redo them with the
-          current model: old results are moved aside, not deleted.</div>
+        <div className="warning-note">{step.progress.note || 'Its input changed since it ran'}: run the step again.</div>
       ))}
     </>
   )

@@ -97,10 +97,7 @@ DEFAULTS: dict = {
     },
     "outputs": {
         "qc": "data/qc",
-        "neun": "data/analysis/cohort_neun",
-        "fields": "data/analysis/cohort_v3",
         "nuclei": "data/analysis/tile_nuclei",
-        "masks": "data/analysis/cohort_object_masks",
         "v2": "data/analysis/v2",  # the v2 detection stages and the candidate store (`stainid.v2`, `stainid.candidates`)
         "tables": "data/analysis",
         "reviews": "data/annotations",

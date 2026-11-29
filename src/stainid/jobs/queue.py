@@ -81,11 +81,10 @@ TICK_SECONDS = 1.0
 STEP_CLASS = {"prepare_labels": "annotation", "train": "models", "score_segmentation": "models", "download_models": "downloads"}
 # what a step needs: processors, GPUs, memory (GB); `network` steps take no processors from the budget
 STEP_NEEDS = {
-    "slides": {"cpus": 1, "ram_gb": 1}, "layout": {"cpus": 1, "ram_gb": 1}, "summarize": {"cpus": 1, "ram_gb": 4},
+    "slides": {"cpus": 1, "ram_gb": 1}, "layout": {"cpus": 1, "ram_gb": 1},
     "dearray": {"cpus": 2, "ram_gb": 6}, "export": {"cpus": 4, "ram_gb": 8}, "qc": {"cpus": 4, "ram_gb": 6},
     "tiles": {"cpus": 2, "ram_gb": 4}, "images": {"cpus": 4, "ram_gb": 6}, "calibrate": {"cpus": 2, "ram_gb": 6},
-    "nuclei": {"cpus": 4, "gpus": 1, "ram_gb": 8}, "neun": {"cpus": 8, "ram_gb": 8}, "fields": {"cpus": 4, "gpus": 1, "ram_gb": 8},
-    "masks": {"cpus": 2, "gpus": 1, "ram_gb": 8}, "v2_proposals": {"cpus": 8, "ram_gb": 16}, "v2_calls": {"cpus": 4, "ram_gb": 6},
+    "nuclei": {"cpus": 4, "gpus": 1, "ram_gb": 8}, "v2_proposals": {"cpus": 8, "ram_gb": 16}, "v2_calls": {"cpus": 4, "ram_gb": 6},
     "v2_outlines": {"cpus": 2, "gpus": 1, "ram_gb": 8}, "v2_measures": {"cpus": 2, "ram_gb": 8},
     "v2_white_matter": {"cpus": 2, "ram_gb": 6}, "v2_grey_matter": {"cpus": 4, "ram_gb": 11}, "v2_radiomics": {"cpus": 4, "ram_gb": 7},
     "download_models": {"cpus": 0, "ram_gb": 1, "network": True}, "prepare_labels": {"cpus": 2, "ram_gb": 4},
@@ -1578,9 +1577,6 @@ class Scheduler:
             Path(files[name]).unlink(missing_ok=True)
         job.gpus, job.request, job.requested_at, job.waiting, job.paused_by = gpus, "", None, "", ""
         job.log_file = files["log"]
-        if job.runs and not job.command and job.options.get("fresh"):  # it moved the old results aside on its first run already
-            job.options = {**job.options, "fresh": False}
-            job.argv = [word for word in job.argv if word != "--fresh"]
         command = job.command or [sys.executable, "-u", "-m", "stainid.cli", "--project", job.project, *job.argv]
         cwd = job.cwd or job.project or str(Path.home())
         self.launcher.start(job, command, self.environment(job), cwd, files)

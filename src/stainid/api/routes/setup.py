@@ -147,8 +147,6 @@ def run_everything() -> dict:
         raise HTTPException(503, "stainID is still looking at where the study stands; try again in a few seconds")
     for step in _remaining(steps):
         options = {o.key: o.default for o in BY_ID[step["id"]].options}
-        if "fresh" in options and step["progress"].get("outdated"):
-            options["fresh"] = True
         queued.append(jobs.describe(jobs.submit(step["id"], options)))
     return {"queued": queued}
 

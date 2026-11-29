@@ -202,3 +202,15 @@ def read_bgr(path: Path | str, flag: int = cv2.IMREAD_COLOR) -> np.ndarray | Non
         return bgr
     reduce = {cv2.IMREAD_REDUCED_COLOR_2: 2, cv2.IMREAD_REDUCED_COLOR_4: 4, cv2.IMREAD_REDUCED_COLOR_8: 8}.get(flag, 1)
     return cv2.cvtColor(render(path, reduce), cv2.COLOR_RGB2BGR)  # a reduced read is made at its own size (whole-slide regions)
+
+
+def context_crop(image: Image.Image, x: int, y: int, width: int, height: int, context_px: int) -> tuple[np.ndarray, tuple[slice, slice]]:
+    """A tile's picture with `context_px` of margin on each side (less at the image's edge), as RGB, and where the tile
+    itself lies in it (rows, columns)."""
+    x0 = max(0, x - context_px)
+    y0 = max(0, y - context_px)
+    x1 = min(image.width, x + width + context_px)
+    y1 = min(image.height, y + height + context_px)
+    rgb = np.asarray(image.crop((x0, y0, x1, y1)).convert("RGB"))
+    inner = (slice(y - y0, y - y0 + height), slice(x - x0, x - x0 + width))
+    return rgb, inner

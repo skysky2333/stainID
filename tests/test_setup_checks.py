@@ -83,7 +83,7 @@ def test_fixes_change_the_files(study):
 
 
 def test_estimate_and_durations(study):
-    estimate = guide.estimate(study, ["dearray", "nuclei", "summarize"])
+    estimate = guide.estimate(study, ["dearray", "nuclei", "v2_measures"])
     assert estimate["steps"][0]["id"] == "dearray" and estimate["seconds"] > 0 and estimate["text"].startswith("about")
     assert guide.duration(30) == "a minute" and guide.duration(1800) == "30 minutes" and guide.duration(5 * 3600) == "5 hours"
 

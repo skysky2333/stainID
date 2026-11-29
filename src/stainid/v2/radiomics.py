@@ -308,8 +308,10 @@ def _outside_white(white: np.ndarray, rows: pd.DataFrame) -> np.ndarray:
 
 def measure_core(project, stain: str, core_id: str, tiles: list[dict], engine=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(objects, fields) of one core image; the image is read only when it has objects."""
-    from stainid.imaging.core_images import open_image  # noqa: PLC0415
-    from stainid.pipelines.cohort_v1 import context_crop  # noqa: PLC0415
+    from stainid.imaging.core_images import (
+        context_crop,  # noqa: PLC0415
+        open_image,  # noqa: PLC0415
+    )
     from stainid.v2 import white_matter  # noqa: PLC0415
 
     found = settings(project)

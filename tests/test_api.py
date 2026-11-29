@@ -81,8 +81,8 @@ def test_steps_describe_needs_and_progress(client):
     assert "select" not in steps  # whole cores only: no field-selection step
     assert steps["tiles"]["progress"] == {"state": "done", "done": 3, "total": 3, "unit": "tiles", "note": "3 core images", "outdated": False}
     assert steps["tiles"]["after"] == ["layout", "qc"] and "tiles" in steps["calibrate"]["after"] and "tiles" in steps["nuclei"]["after"]
-    assert steps["fields"]["progress"]["total"] == 2
-    assert [n["id"] for n in steps["fields"]["needs"]][:2] == ["tiles", "calibration"]
+    assert steps["v2_proposals"]["progress"]["total"] == 3  # the core images of every stain
+    assert [n["id"] for n in steps["v2_proposals"]["needs"]] == ["tiles", "calibration", "nuclei"]
     assert steps["slides"]["command"] is None and steps["dearray"]["options"][0]["key"] == "redo"
 
 
@@ -121,7 +121,7 @@ def test_settings_can_change_while_steps_run(client, synthetic_project, tmp_path
     runner = state.get_state().jobs
     monkeypatch.setattr(queue.Scheduler, "_start", lambda self, job, gpus: None)
     monkeypatch.setattr(queue.Scheduler, "_reap", lambda self: None)
-    job = runner.submit("summarize", {})
+    job = runner.submit("v2_measures", {})
     job.status = "running"
     assert client.put("/api/project/config", json={"changes": {"name": "Renamed"}}).status_code == 200
     assert state.get_state().jobs is runner
@@ -378,7 +378,7 @@ def test_steps_list_every_running_part(client, monkeypatch):
         runner.scheduler.jobs[job.id] = job
     steps = {s["id"]: s for s in client.get("/api/steps").json()}
     assert sorted(j["id"] for j in steps["nuclei"]["active"]) == ["part-0", "part-1"]
-    assert steps["neun"]["active"] == [] and steps["nuclei"]["job"]["id"] in ("part-0", "part-1")
+    assert steps["v2_proposals"]["active"] == [] and steps["nuclei"]["job"]["id"] in ("part-0", "part-1")
 
 
 def test_share_link_uses_the_public_address_behind_a_tunnel(client):
