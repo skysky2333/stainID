@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 from stainid import workflows
@@ -32,7 +35,14 @@ def test_follow_runs_each_core_image_once_as_its_nuclei_appear(tmp_path, monkeyp
     project.finish("A", "NeuN")
     (project.nuclei / "B_NeuN_1.npz").touch()  # half a core image is not ready
     later = iter([("B", "NeuN"), ("A", "AT8"), ("B", "AT8")])
-    monkeypatch.setattr(workflows.time, "sleep", lambda _: project.finish(*next(later)))
+    loop, real_sleep = threading.get_ident(), time.sleep
+
+    def sleep(seconds):  # time.sleep is patched for every thread: a background thread left by another test must not
+        if threading.get_ident() != loop:  # finish a core image out of turn (seen on CI: AT8 A and B in one call)
+            return real_sleep(seconds)
+        project.finish(*next(later))
+
+    monkeypatch.setattr(workflows.time, "sleep", sleep)
     workflows.follow_nuclei(project, {"NeuN", "AT8"}, lambda stain, cores: calls.append((stain, cores)))
     assert calls == [("NeuN", {"A"}), ("NeuN", {"B"}), ("AT8", {"A"}), ("AT8", {"B"})]
 
