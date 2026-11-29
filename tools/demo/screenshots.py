@@ -87,7 +87,7 @@ def settle(page: Page, extra: float = 1.0) -> None:
 
 
 def viewer_target(page: Page, api: str, stain: str) -> str:
-    rows = page.request.get(f"{api}/tables/results_core.csv/rows").json()["rows"]
+    rows = page.request.get(f"{api}/tables/v2/measures/results_core.csv/rows").json()["rows"]
     column = {"AT8": "tau_neuron_density_mm2", "6E10": "v2_plaque_density_mm2", "NeuN": "neun_profile_density_mm2"}[stain]
     best = max((r for r in rows if r.get(column) is not None), key=lambda r: (r.get("disease_group") == "AD", r[column]))
     core_id = best["core_id"]

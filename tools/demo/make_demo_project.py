@@ -5,10 +5,12 @@
 The project "Demo cohort (synthetic)" has three TMAs (DEMO-1 to DEMO-3) of 2 x 5 cores, 15 invented donors in three
 groups (Control, ASYMAD, AD) with a frontal and a temporal core each, and NeuN, 6E10 and AT8 core images drawn
 procedurally (synthetic_tissue.py). Every table the app reads is written as if the workflow had run: slides table, core
-table, TMA map, whole-core tiles, nuclei and outline label images, NeuN / 6E10 / AT8 detections
+table, TMA map, whole-core tiles, nuclei label images, NeuN / 6E10 / AT8 detections
 (placed exactly on the drawn objects, with simulated model errors), candidate pools, a label store with labelling
 sessions by three invented annotators, trained stain models with their validation reports, and the results tables.
-The cheap stainid steps run for real on the demo: stain calibration, model training and the results tables.
+The cheap stainid steps run for real on the demo: stain calibration and model training. The results tables are made
+with stainid's own aggregation (`stainid.analysis`) from the simulated detection's tile and object rows, kept in memory
+(`results_tables`): stage 5 itself (`stainid v2 measures`) needs stage-2 tables, threads and cells the demo does not draw.
 
 The v2 detection is written as if its stages had run: a candidate store per core image and stain (every candidate the
 simulated detector saw, accepted and rejected, with three outline sizes standing in for the Segment Anything masks; the
@@ -33,12 +35,15 @@ This project is already set up; make_setup_demo.py makes one that is not, for tr
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
 import os
 import shutil
 import sys
 import time
 from calendar import timegm
+from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -46,12 +51,14 @@ import cv2
 import numpy as np
 import pandas as pd
 
+from stainid.analysis import field_aggregation, mask_aggregation
+from stainid.analysis.aggregation import summarize_stain_group
 from stainid.labels import pool, sessions, store
 from stainid.labels.tasks import FIELD_TAGS, NEGATIVE, ai_value, positive
 from stainid.project import DEFAULTS, Project, load_project, save_project
 from stainid.sampling.tiles import labelling_tiles
+from stainid.tables import format_csv_value, write_records
 from stainid.training.train import train_model
-from stainid.workflows.aggregate import summarize_results
 from stainid.workflows.calibrate import calibrate_slides
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -152,7 +159,7 @@ def _ai_call(rng: np.random.Generator, stain: str, kind: str) -> dict:
 
 
 def make_core(job: dict) -> dict:
-    """Draw one core image and write it with its per-tile nuclei and outline label images; return what was drawn."""
+    """Draw one core image and write it with its per-tile nuclei label images; return what was drawn."""
     rng = np.random.default_rng(job["seed"])
     stain, root = job["stain"], Path(job["root"])
     core = draw_core(rng, stain, job["severity"], job["shape_seed"], CORE_PX, job["neuron_density"])
@@ -203,15 +210,6 @@ def make_core(job: dict) -> dict:
         in_field = ((nuclei_points[:, 0] >= t["x_px"]) & (nuclei_points[:, 0] < t["x_px"] + t["width_px"])
                     & (nuclei_points[:, 1] >= t["y_px"]) & (nuclei_points[:, 1] < t["y_px"] + t["height_px"]))
         t["nucleus_count"] = int(in_field.sum())
-        outlines = np.zeros((y1 - y0, x1 - x0), np.int32)
-        label = 0
-        for o in objects:
-            if o["tile_id"] == t["tile_id"] and o["accepted"]:
-                label += 1
-                o["mask_label"] = label
-                cv2.fillPoly(outlines, [np.asarray(o["outline"], np.int32) - [x0, y0]], label)
-        (root / job["masks_dir"]).mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(root / job["masks_dir"] / f"{t['tile_id']}.npz", labels=outlines)
         if stain == "AT8":
             length = [float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()) for line in core.threads
                       if t["x_px"] <= line[0][0] < t["x_px"] + t["width_px"] and t["y_px"] <= line[0][1] < t["y_px"] + t["height_px"]]
@@ -242,8 +240,18 @@ def crop_xy(o: dict, tile: dict) -> tuple[float, float]:
     return round(o["x"] - tile["origin"][0], 1), round(o["y"] - tile["origin"][1], 1)
 
 
-def detection_outputs(root: Path, cores: list[dict], drawn: dict, rng: np.random.Generator) -> None:
-    analysis = root / "data" / "analysis"
+def _as_read(rows: list[dict]) -> list[dict[str, str]]:
+    """Rows as a CSV file written with pandas holds them, read back as `stainid.tables.read_csv` reads them (text, every
+    column, "" where empty): how the first detection's steps handed their part files to the results step."""
+    return list(csv.DictReader(io.StringIO(pd.DataFrame(rows).to_csv(index=False)))) if rows else []
+
+
+def detection_rows(cores: list[dict], drawn: dict, rng: np.random.Generator) -> dict:
+    """The simulated detection's per-tile and per-object rows for `results_tables`, in the columns of the first
+    detection's part files (read back as text, `_as_read`); kept in memory, the project gets none of them. `neun`:
+    {tile_id: (NeuN tile row, NeuN candidates)}; `fields`: {"<core_id>_<stain>": (6E10 / AT8 tile rows, accepted objects)};
+    `masks`: {stain: {core_id: the accepted objects' outline measures}}."""
+    parts = {"neun": {}, "fields": {}, "masks": {stain: {} for stain in STAINS}}
     for core in cores:
         meta = {k: core[k] for k in META}
         for stain in STAINS:
@@ -263,9 +271,7 @@ def detection_outputs(root: Path, cores: list[dict], drawn: dict, rng: np.random
                              "mean_dab_od": round(0.08 + 0.12 * o["dab"] + rng.normal(0, 0.01), 4),
                              "context_positive_probability": o["probability"], "source_kind": "cellpose" if rng.random() < 0.3 else "dab_contour"}
                             for o in mine]
-                    folder = root / "data" / "analysis" / "cohort_neun" / "tiles"
-                    write_csv(folder / f"{tile_id}_objects.csv", rows if rows else pd.DataFrame(columns=["tile_id", "candidate_class"]))
-                    write_csv(folder / f"{tile_id}_features.csv", [{
+                    features = [{
                         "tile_id": tile_id, **meta, "stain": stain, "selection_order": t["selection_order"], "tissue_area_mm2": round(area, 6),
                         "total_artifact_exclusion_area_fraction": round(float(rng.uniform(0.0, 0.04)), 4), "candidate_profile_count": len(mine),
                         "neun_positive_profile_count": len(accepted),
@@ -273,7 +279,8 @@ def detection_outputs(root: Path, cores: list[dict], drawn: dict, rng: np.random
                         "neun_review_profile_count": sum(0.35 <= o["probability"] < 0.65 for o in mine),
                         "neun_union_positive_profile_count": len(accepted) + int(rng.poisson(0.04 * len(accepted) + 0.5)),
                         "neun_local_density_cv_100um": round(float(rng.uniform(0.3, 0.6)), 4),
-                        "neun_local_density_window_count": int(area / 0.01)}])
+                        "neun_local_density_window_count": int(area / 0.01)}]
+                    parts["neun"][tile_id] = (_as_read(features), _as_read(rows))
             else:
                 features, rows = [], []
                 for tile_id, t in tiles.items():
@@ -308,13 +315,11 @@ def detection_outputs(root: Path, cores: list[dict], drawn: dict, rng: np.random
                                   "plaque_probability": o["probability"], "plaque_area_um2": round(o["area_um2"], 2),
                                   "equivalent_diameter_um": round(o["diameter_um"], 2), "dense_core_fraction": round(o.get("dense_core_fraction", 0), 4),
                                   "circularity": round(min(1.0, 4 * np.pi * o["area_um2"] / o["perimeter_um"] ** 2), 4)} for o in plaques]
-                parts = analysis / "cohort_v3" / "parts"
-                write_csv(parts / f"{core['core_id']}_{stain}_features.csv", features)
-                write_csv(parts / f"{core['core_id']}_{stain}_objects.csv", rows if rows else pd.DataFrame(columns=["tile_id", "stain", "centroid_x_px"]))
+                parts["fields"][f"{core['core_id']}_{stain}"] = (_as_read(features), _as_read(rows))
             for o in objects:
                 if o["accepted"]:
                     t = tiles[o["tile_id"]]
-                    mask_rows.append({"tile_id": o["tile_id"], **meta, "stain": stain, "label": o["mask_label"], "mask_status": "ok",
+                    mask_rows.append({"tile_id": o["tile_id"], **meta, "stain": stain, "mask_status": "ok",
                                       "seed_source": o.get("model_class") or "", "area_um2": round(o["area_um2"] * rng.uniform(0.92, 1.05), 2),
                                       "perimeter_um": round(o["perimeter_um"], 2), "solidity": round(o["solidity"], 4),
                                       "circularity": round(min(1.0, 4 * np.pi * o["area_um2"] / o["perimeter_um"] ** 2), 4),
@@ -322,8 +327,84 @@ def detection_outputs(root: Path, cores: list[dict], drawn: dict, rng: np.random
                                       "normalized_mean_dab": round(o["dab"] / 0.3 * rng.uniform(0.9, 1.1), 3),
                                       "dense_core_fraction": round(o.get("dense_core_fraction", 0), 4), "dense_core_count": int(o.get("dense_core_fraction", 0) > 0.05),
                                       "seed_mature": str(o["mature"]).lower(), "centroid_x_px": crop_xy(o, t)[0], "centroid_y_px": crop_xy(o, t)[1]})
-            write_csv(analysis / "cohort_object_masks" / stain / "parts" / f"{core['core_id']}_{stain}_objects.csv",
-                      mask_rows if mask_rows else pd.DataFrame(columns=["tile_id", "label", "mask_status"]))
+            parts["masks"][stain][core["core_id"]] = _as_read(mask_rows)
+    return parts
+
+
+# ---------------------------------------------------------------- the results tables
+
+REGION_KEYS = ("core_id", "sample_region_id", "donor_id", "tma", "region", "disease_group")
+LEVELS = {"sample_region_id": "donor_region", "core_id": "core"}
+
+
+def _as_table(rows: list[dict]) -> list[dict[str, str]]:
+    """Rows as `stainid.tables.write_records` writes them and `read_csv` reads them back."""
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, list(dict.fromkeys(k for row in rows for k in row)), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows({k: format_csv_value(v) for k, v in row.items()} for row in rows)
+    return list(csv.DictReader(io.StringIO(buffer.getvalue())))
+
+
+def _joined(parts: dict, which: int) -> list[dict]:
+    """The tile rows (`which` 0) or object rows (1) of every part, in the order of the parts' names."""
+    return [row for name in sorted(parts) for row in parts[name][which]]
+
+
+def _group(rows: list[dict], key: str) -> defaultdict:
+    out = defaultdict(list)
+    for row in rows:
+        out[row[key]].append(row)
+    return out
+
+
+def results_tables(project, detected: dict) -> None:
+    """The results tables the Results page reads (`<outputs.v2>/measures/results_donor_region.csv`, `results_core.csv`)
+    from `detection_rows`, with stainid's own aggregation, as the first detection's results step made them: the NeuN
+    neuron columns (`aggregation.summarize_stain_group`), the 6E10 / AT8 field columns (`field_aggregation`) and the
+    object-outline shape columns (`mask_aggregation`), merged per donor-region and per core."""
+    neun_tiles, neun_objects = _joined(detected["neun"], 0), _joined(detected["neun"], 1)
+    field_tiles = _joined(detected["fields"], 0)
+    field_objects = [row for row in _joined(detected["fields"], 1) if row.get("stain")]
+    tiles = {"NeuN": neun_tiles, **{stain: [r for r in field_tiles if r["stain"] == stain] for stain in ("6E10", "AT8")}}
+    area = {"NeuN": "tissue_area_mm2", "6E10": "v2_tissue_area_mm2", "AT8": "v2_tissue_area_mm2"}
+    folder = project.output("v2") / "measures"
+    for level, name in LEVELS.items():
+        neun, objects = [], _group(neun_objects, level)
+        for key, group in sorted(_group(neun_tiles, level).items()):
+            summary = summarize_stain_group(group, objects[key])
+            del summary["stain"]
+            neun.append({k: group[0][k] for k in REGION_KEYS} | {k if k.startswith("neun_") else f"neun_{k}": v for k, v in summary.items()})
+        fields, objects = [], {stain: _group([r for r in field_objects if r["stain"] == stain], level) for stain in ("6E10", "AT8")}
+        for key, group in sorted(_group(field_tiles, level).items()):
+            row = {k: group[0][k] for k in REGION_KEYS}
+            for stain in ("6E10", "AT8"):
+                mine = [r for r in group if r["stain"] == stain]
+                if mine:
+                    row |= field_aggregation.summarize(stain, mine, objects[stain][key])
+            fields.append(row)
+        shapes, region_of = defaultdict(dict), {}
+        for stain in ("NeuN", "AT8", "6E10"):
+            outlined = detected["masks"][stain]
+            objects = _group([r for core_id in sorted(outlined) for r in outlined[core_id] if r["mask_status"] == "ok"], level)
+            tissue = defaultdict(float)
+            for row in tiles[stain]:
+                tissue[row[level]] += float(row[area[stain]])
+                region_of[row[level]] = row
+            for key, mm2 in tissue.items():  # no outline in measured tissue is 0, not missing
+                shapes[key] |= mask_aggregation.summarize(stain, objects[key], mm2)
+        keys = dict.fromkeys((level, "sample_region_id", "donor_id", "tma", "region", "disease_group"))
+        masks = [{k: region_of[key][k] for k in keys} | shapes[key] for key in sorted(shapes)]
+        merged: dict[str, dict] = {}
+        for table in (neun, fields, masks):
+            for row in _as_table(table):
+                merged.setdefault(row[level], {k: row[k] for k in keys if k in row}).update(row)
+        rows = [merged[key] for key in sorted(merged)]
+        if level != "core_id":
+            for row in rows:
+                row.pop("core_id", None)
+        write_records(folder / f"results_{name}.csv", rows)
+        print(f"{len(rows)} {name} rows -> {project.relative(folder / f'results_{name}.csv')}", flush=True)
 
 
 # ---------------------------------------------------------------- candidate pools and labels
@@ -429,11 +510,12 @@ def make_labels(root: Path, project, cores: list[dict], drawn: dict, tiles: pd.D
         for o in result["objects"]:
             by_tile.setdefault(o["tile_id"], {"tile": tile_rows[o["tile_id"]], "objects": []})["objects"].append(o)
     core_meta = {c["core_id"]: c for c in cores}
+    listed = {tile_id for tile_id, entry in by_tile.items() if any(o["candidate"] for o in entry["objects"])}
 
     plan = {"NeuN": {"session": 12, "import": 8}, "6E10": {"session": 8, "import": 10}, "AT8": {"session": 10, "import": 8}}
     chosen = {}
     for stain, counts in plan.items():
-        fields = tiles[tiles.stain == stain]
+        fields = tiles[(tiles.stain == stain) & tiles.tile_id.isin(listed)]  # a cut-off edge tile can hold no candidate at all
         picked = sessions.pick_fields(fields, set(), counts["session"] + counts["import"], seed=int(rng.integers(1000)))
         chosen[stain] = {"session": picked[:counts["session"]], "import": picked[counts["session"]:]}
         names = feature_names(stain)
@@ -739,8 +821,7 @@ def area_masks(project, rng: np.random.Generator) -> int:
 
 def v2_manifests(project, counts: dict[tuple[str, str], int]) -> None:
     """Stage manifests with the digests the stages would record now (as `stainid.v2.run.status` works them out), so every
-    v2 stage shows as done and up to date; and the v2 results tables (the same as the current ones: the demo has one
-    detection)."""
+    v2 stage shows as done and up to date (stage 5's results tables: `results_tables`)."""
     from stainid.v2 import classify, manifest, outlines, proposals
     from stainid.v2.run import groups, proposal_inputs
 
@@ -754,10 +835,6 @@ def v2_manifests(project, counts: dict[tuple[str, str], int]) -> None:
         manifest.write(project, "calls", stain, core_id, classify.expected(project, stain, core_id, models[stain]), candidates=n)
         manifest.write(project, "outlines", stain, core_id, outlines.expected(project, stain, core_id), outlined=n)
         manifest.write(project, "candidates", stain, core_id, classify.assembled_expected(project, stain, core_id), candidates=n)
-    measures = project.output("v2") / "measures"
-    measures.mkdir(parents=True, exist_ok=True)
-    for name in ("results_donor_region.csv", "results_core.csv"):
-        shutil.copyfile(project.output("tables") / name, measures / name)
 
 
 # ---------------------------------------------------------------- the runs of the steps (the Run page's history)
@@ -803,7 +880,8 @@ def round_sessions(project, tiles: pd.DataFrame, drawn: dict, rng: np.random.Gen
     remove = candidate_store.negative_class(words)
     unsure = next(c.id for c in words.classes if c.role == vocab.SKIP)
     mine = tiles[tiles.stain == stain]
-    taken = set(sessions.taken(reviews)) | set(store.reviewed_fields(store.current(reviews), stain))
+    held = {tile_id for name in sessions.names(reviews) for tile_id in sessions.meta(reviews, name).get("fields", [])}
+    taken = held | set(store.reviewed_fields(store.current(reviews), stain))  # fresh fields: in no other session, never reviewed
     free = mine[~mine.tile_id.isin(taken)]
     common = {"stain": stain, "instructions": "", "subtypes": True, "ai_view": "full", "source": rounds.SOURCE, "level": None,
               "labels_needed": 1, "per_field": 1}
@@ -936,8 +1014,8 @@ def build(out: Path, seed: int, workers: int, sam: Path | None = None) -> None:
 
     jobs = [{"seed": int(rng.integers(1 << 31)), "stain": stain, "core_id": core["core_id"], "severity": core["severity"][stain],
              "shape_seed": core["shape_seed"], "neuron_density": core["neuron_density"], "root": str(root),
-             "image_path": f"data/cores/{PREFIX}{core['tma']}/{core['core_id']}_{stain}.jpg", "nuclei_dir": "data/analysis/tile_nuclei",
-             "masks_dir": f"data/analysis/cohort_object_masks/{stain}/labels"} for core in cores for stain in STAINS]
+             "image_path": f"data/cores/{PREFIX}{core['tma']}/{core['core_id']}_{stain}.jpg", "nuclei_dir": "data/analysis/tile_nuclei"}
+            for core in cores for stain in STAINS]
     drawn = {}
     started = time.time()
     with ProcessPoolExecutor(workers) as executor:
@@ -987,8 +1065,8 @@ def build(out: Path, seed: int, workers: int, sam: Path | None = None) -> None:
     write_csv(project.input("whole_core_manifest"), whole)
     tiles = labelling_tiles(project)  # the fields labelling sessions are drawn from
 
-    print("detections, outlines and pictures", flush=True)
-    detection_outputs(root, cores, drawn, rng)
+    print("detection rows and pictures", flush=True)
+    detected = detection_rows(cores, drawn, rng)
     slide_pictures(root, cores, drawn)
     for path, kind in (("data/models/cellpose/cpsam_v2", "file"), ("data/models/foundation/hf/README.txt", "file"),
                        ("data/models/plaque_cnn/README.txt", "file")):
@@ -1004,14 +1082,12 @@ def build(out: Path, seed: int, workers: int, sam: Path | None = None) -> None:
     calibrate_slides(load_project(root))
     print("model training (stainid train)", flush=True)
     models_at = train_models(root, labels)
-    print("results tables (stainid summarize)", flush=True)
-    for level in ("sample_region_id", "core_id"):
-        summarize_results(load_project(root), level)
     print("v2 detection: candidate store, stage manifests and results tables", flush=True)
     project = load_project(root)
     counts = candidate_store_outputs(project, drawn, rng)
     area_masks(project, rng)
     v2_manifests(project, counts)
+    results_tables(project, detected)
     job_records(project, cores, len(whole), models_at)
     print("annotation rounds", flush=True)
     rounds_made = round_sessions(project, labelling_tiles(project), drawn, rng, models_at + 2 * 86400)
