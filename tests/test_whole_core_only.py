@@ -36,7 +36,7 @@ def _core_project(root, stains=("NeuN",)):
 def test_an_old_sampled_fields_setting_is_read_and_ignored(tmp_path):
     (tmp_path / "stainid.yaml").write_text("name: old\nanalysis:\n  tiles: sampled_fields\n")
     project = load_project(tmp_path)
-    assert project.config["analysis"]["tiles"] == "whole_core"  # data/analysis/whole_core_run.sh checks this value
+    assert project.config["analysis"]["tiles"] == "whole_core"  # the results page reads this value
     assert project.analysis_tiles() == project.input("whole_core_manifest")
     save_project(project, {"name": "renamed"})
     assert "analysis" not in (tmp_path / "stainid.yaml").read_text()

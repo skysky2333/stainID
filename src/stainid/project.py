@@ -43,8 +43,8 @@ DEFAULTS: dict = {
     # naming: <plain_prefix or prefixed_prefix><donor_id>_<region name, or its code with region: code>. The default gives
     # 1673_frontal, as when the column is left empty; plain_prefix BRC_ with region code gives BRC_1673_FR and JOG_003_FR.
     "sample_region_ids": {"plain_prefix": "", "prefixed_prefix": "", "region": "name"},
-    # Detection always runs on whole cores. The key stays for scripts that check it (data/analysis/whole_core_run.sh); an
-    # older value in stainid.yaml ("sampled_fields") is read and ignored (see `load_project`).
+    # Detection always runs on whole cores. The key stays for the code that reads it (the results page picks the
+    # whole-core rows by it); an older value in stainid.yaml ("sampled_fields") is read and ignored (see `load_project`).
     "analysis": {"tiles": "whole_core"},
     # Probability a NeuN candidate or tau-neuron candidate needs to be counted. null keeps the cut-off stored in the model.
     # Random audits of accepted objects found many non-neurons at the model defaults (NeuN 0.5, AT8 0.4):
@@ -87,9 +87,12 @@ DEFAULTS: dict = {
         "registration": "data/registration/all_triplets.csv",  # how each core's stain images line up (`stainid.registration.cores`)
     },
     "models": {
-        "neun": "data/validation/neun_final_predictions/model.joblib",
-        "amyloid": "data/models/amyloid_frozen/bundle.joblib",
-        "tau": "data/analysis/tau_neuron_benchmark/bundle.joblib",
+        # The detection models in use, one per stain family. "Use" on the Models page (`training.train.activate`) writes
+        # the chosen bundle (data/models/trained/<stain>_<time>/bundle.joblib) here in stainid.yaml; until then these
+        # paths do not exist and the page says "No model yet".
+        "neun": "data/models/neun.joblib",
+        "amyloid": "data/models/amyloid.joblib",
+        "tau": "data/models/tau.joblib",
         "cellpose": "data/models/cellpose/cpsam_v2",
         "sam": "data/models/sam/sam_vit_b_01ec64.pth",
         "plaque_cnn_dir": "data/models/plaque_cnn",
