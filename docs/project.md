@@ -48,9 +48,9 @@ inputs:
   tma_layout: data/tma_layout.csv
 
 models:
-  neun: data/validation/neun_final_predictions/model.joblib
-  amyloid: data/models/amyloid_frozen/bundle.joblib
-  tau: data/analysis/tau_neuron_benchmark/bundle.joblib
+  neun: data/models/neun.joblib     # the detection model in use per stain family: "Use" on the Models page writes the
+  amyloid: data/models/amyloid.joblib   # chosen data/models/trained/<stain>_<time>/bundle.joblib here; the defaults
+  tau: data/models/tau.joblib       # do not exist until then ("No model yet")
   cellpose: data/models/cellpose/cpsam_v2
   sam: data/models/sam/sam_vit_b_01ec64.pth
   plaque_cnn_dir: data/models/plaque_cnn
