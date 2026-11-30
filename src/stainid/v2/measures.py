@@ -54,6 +54,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from stainid import cache
 from stainid import candidates as store
 from stainid.analysis import aggregation, field_aggregation, mask_aggregation
 from stainid.analysis.aggregation import summarize_stain_group
@@ -114,8 +115,24 @@ def by_tile(frame: pd.DataFrame) -> dict:
     return {tile_id: rows for tile_id, rows in frame.groupby("tile_id", sort=False)}
 
 
+TEXT_KEYS = {"donor_id": str}  # read back as text: a donor id such as "0859" must keep its leading zero
+
+
+def donor_ids(project) -> dict[str, str]:
+    """Each core image's donor id as the core image table has it (text, "0859"). Stage-2 tile tables written before
+    `donor_id` was a store text column hold it as a number (859), which no longer joins the donor tables, so the region
+    keys stage 5 writes take the donor id from here."""
+    path = project.input("core_images")
+    if not path.exists():
+        return {}
+    return cache.memo(("donor ids", str(path)), [path],
+                      lambda: {str(r["core_id"]): str(r["donor_id"]) for r in read_csv(path) if r.get("core_id") and r.get("donor_id")})
+
+
 def _tiles(project, stain: str, core_id: str) -> pd.DataFrame:
-    return store.read_table(store.path(project, stain, core_id, "tiles"))
+    tiles = store.read_table(store.path(project, stain, core_id, "tiles"))
+    donor = donor_ids(project).get(str(core_id))
+    return tiles.assign(donor_id=donor) if donor is not None and "donor_id" in tiles and len(tiles) else tiles
 
 
 def _local_cv(windows: str, size: str, points: np.ndarray, pixel_width_um: float, pixel_height_um: float) -> tuple[int, float]:
@@ -624,7 +641,7 @@ def _attach_white(folder: Path, white_rows: list[dict], measured: dict[str, set]
         path = folder / f"results_{level}.csv"
         if not path.exists():
             continue
-        table = pd.read_csv(path, low_memory=False, dtype={"donor_id": str})
+        table = pd.read_csv(path, low_memory=False, dtype=TEXT_KEYS)
         ids = table[key].astype(str)
         for stain, columns in WHITE_COLUMNS.items():
             rows = pd.DataFrame([r for r in white_rows if r["stain"] == stain])
@@ -740,7 +757,7 @@ def _attach_whole(folder: Path, whole: Path) -> list[str]:
         main_path, whole_path = folder / f"{name}.csv", whole / f"{name}.csv"
         if not main_path.exists() or not whole_path.exists():
             continue
-        main, other = _read_or_empty(main_path), pd.read_csv(whole_path, low_memory=False)
+        main, other = _read_or_empty(main_path), pd.read_csv(whole_path, low_memory=False, dtype=TEXT_KEYS)
         if main.empty and len(other):  # no core image had grey matter enough to measure: the whole-core rows, every measure NA
             main = other.copy()
             for column in main.columns:
@@ -756,7 +773,7 @@ def _attach_whole(folder: Path, whole: Path) -> list[str]:
 
 def _read_or_empty(path: Path) -> pd.DataFrame:
     try:
-        return pd.read_csv(path, low_memory=False)
+        return pd.read_csv(path, low_memory=False, dtype=TEXT_KEYS)
     except pd.errors.EmptyDataError:
         return pd.DataFrame()
 
@@ -780,7 +797,7 @@ def _attach_too_small(project, folder: Path, too_small: set[tuple[str, str]], fl
         main_path, whole_path = folder / f"{name}.csv", folder / "whole_core" / f"{name}.csv"
         if not main_path.exists() or not whole_path.exists():
             continue
-        main, whole = pd.read_csv(main_path, low_memory=False), pd.read_csv(whole_path, low_memory=False)
+        main, whole = pd.read_csv(main_path, low_memory=False, dtype=TEXT_KEYS), pd.read_csv(whole_path, low_memory=False, dtype=TEXT_KEYS)
         keys = [k for k in TABLE_KEYS if k in main and k in whole and not (k == "core_id" and "results_donor" in name)]
         have = set(map(tuple, main[keys].astype(str).to_numpy()))
         missing = whole[[tuple(r) not in have for r in whole[keys].astype(str).to_numpy()]].copy()
@@ -820,7 +837,7 @@ def _attach_flags(project, folder: Path) -> list[str]:
         path = folder / f"{name}.csv"
         if not path.exists():
             continue
-        frame = pd.read_csv(path, low_memory=False).drop(columns=["white_matter_status", "white_matter_share", "neun_pale", "neun_pale_cores"],
+        frame = pd.read_csv(path, low_memory=False, dtype=TEXT_KEYS).drop(columns=["white_matter_status", "white_matter_share", "neun_pale", "neun_pale_cores"],
                                                          errors="ignore")
         if "core_id" in frame and "results_donor" not in name and "donor_region" not in name:
             flags = core.reindex(frame.core_id.astype(str))

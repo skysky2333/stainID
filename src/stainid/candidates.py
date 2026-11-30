@@ -41,7 +41,8 @@ MATCH_RADIUS_UM = {"NeuN": 4.0, "6E10": 6.0, "AT8": 4.0}
 DEFAULT_MATCH_RADIUS_UM = 5.0
 TEXT_COLUMNS = ("candidate_id", "stain", "core_id", "tile_id", "bbox", "sources", "source", "outline", "outline_default", "sam_outline", "sam_status",
                 "sam_masks", "sam_scores", "sam_stability", "model_id", "decision", "reason", "class", "subtype", "points", "kind", "legacy_class",
-                "legacy_source_class", "flag_legacy_drop", "dab_q", "core_dab_q", "region_id", "density_windows", "density_window_px")
+                "legacy_source_class", "flag_legacy_drop", "dab_q", "core_dab_q", "region_id", "density_windows", "density_window_px",
+                "donor_id")  # a donor id is text: "0859" read as a number loses its leading zero and no longer joins donor tables
 CALL_COLUMNS = ("probability", "threshold", "model_id", "decision", "reason", "class", "subtype")
 OUTLINE_COLUMNS = ("sam_outline", "sam_status", "sam_masks", "sam_scores", "sam_stability", "sam_default")
 _CACHE: dict[tuple[str, tuple | None], tuple[tuple[int, int], pd.DataFrame, int]] = {}

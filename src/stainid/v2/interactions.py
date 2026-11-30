@@ -1377,10 +1377,11 @@ def niche_rows(bins: dict[str, dict[float, pd.DataFrame]], tma_of: dict[str, str
 def compute(project, folder: Path, exclude: bool, skip: set[tuple[str, str]] | None = None) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     """Every core's and donor-region's interaction columns (and the counts behind them), from the core images with
     calls; `skip`: (core_id, stain) images not measured (too little grey matter)."""
-    from stainid.v2.measures import REGION_KEYS, core_images  # noqa: PLC0415
+    from stainid.v2.measures import REGION_KEYS, core_images, donor_ids  # noqa: PLC0415
 
     skip = set(skip or ())
     images = core_images(project)
+    donors = donor_ids(project)  # the donor id as text: an older tile table holds it as a number without its leading zero
     meta = {}
     for stain in images:
         for core_id in images[stain]:
@@ -1388,6 +1389,8 @@ def compute(project, folder: Path, exclude: bool, skip: set[tuple[str, str]] | N
                 tiles = store.read_table(store.path(project, stain, core_id, "tiles"), list(REGION_KEYS))
                 if len(tiles):
                     meta[core_id] = {k: str(tiles.iloc[0][k]) for k in REGION_KEYS if k in tiles}
+                    if "donor_id" in meta[core_id] and str(core_id) in donors:
+                        meta[core_id]["donor_id"] = donors[str(core_id)]
     cores = sorted(meta)
     processes = _processes()
     first = dict(_map(_pass1, cores, processes, (str(project.root), exclude, None, None, skip)))
