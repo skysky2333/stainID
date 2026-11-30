@@ -22,14 +22,10 @@ V2_MEASURES = "v2/measures"  # where "Make results tables" (the staged detection
 TABLES = {  # name: (title, description)
     f"{V2_MEASURES}/results_donor_region.csv": ("All measures, per donor-region", "Main results: one row per donor and brain region, every stain."),
     f"{V2_MEASURES}/results_core.csv": ("All measures, per core", "Main results, one row per core."),
+    # copies of the stage-5 tables a study installs at the top of its tables folder for its own scripts: hidden while
+    # v2/measures holds the same tables (`_superseded`)
     "results_donor_region.csv": ("All measures, per donor-region", "Main results: one row per donor and brain region, every stain."),
     "results_core.csv": ("All measures, per core", "Main results, one row per core."),
-    "neun_donor_region.csv": ("Neurons, per donor-region", "NeuN neuron measures per donor-region."),
-    "fields_donor_region.csv": ("Plaques and tau, per donor-region", "6E10 plaque and AT8 tau measures per donor-region."),
-    "masks_donor_region.csv": ("Object shapes, per donor-region", "Object-outline shape measures per donor-region."),
-    "neun_core.csv": ("Neurons, per core", "NeuN neuron measures per core."),
-    "fields_core.csv": ("Plaques and tau, per core", "6E10 plaque and AT8 tau measures per core."),
-    "masks_core.csv": ("Object shapes, per core", "Object-outline shape measures per core."),
 }
 NOT_MEASURES = {"tma", "technical_replicate", "selection_order", "label"}
 
