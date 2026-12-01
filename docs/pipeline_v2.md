@@ -262,8 +262,9 @@ candidate) never did.
 its 90th percentile. The models read absolute OD, and the AT8 one was trained on slides at 0.017–0.046 OD. Public AT8
 slides are browner throughout (median tissue DAB 2.4–6 × the study's), so their thresholds came out at 0.075 (Tangle-
 Tracer), 0.080 (Emory) and 0.170 (ADNP-15) OD, and the proposals there kept only the darkest part of each tau+ neuron
-and missed the pale ones. `v2.calibration.max_threshold_dab_od` bounds the threshold per stain (AT8 0.05, above every
-study slide, so the study's thresholds are unchanged; NeuN and 6E10 unbounded). `threshold_dab_od` is the bounded
+and missed the pale ones. `v2.calibration.max_threshold_dab_od` bounds the threshold per stain (AT8 0.05; NeuN and 6E10
+unbounded). It was set above every slide of LIP-1–13, but it binds on two later arrays: LIP-14 (0.074 → 0.05) and
+LIP-16 (0.057 → 0.05), whose AT8 slides are browner (checked 2026-11-30). `threshold_dab_od` is the bounded
 value every step uses and `calibrated_threshold_dab_od` the tissue's own. `stainid calibrate` without `--redo` applies
 a new bound to the kept slides without sampling them again; it only ever lowers a kept threshold.
 
@@ -463,13 +464,19 @@ with every feature:
 
 | Score | Feature | Weight (per unit) | Centre |
 |---|---|---|---|
-| tau maturity (AT8) | ln(soma DAB 90th percentile / the model's mature cut-off, `mature_p90_threshold`, 0.159 OD) | 3.70 | 0 |
-| | soma mean DAB minus its 2–10 µm ring's median, in slide thresholds (`m_normalized_contrast`) | 0.281 | 2.83 |
-| | the soma's DAB coefficient of variation: an uneven, fibrillar fill (`m_soma_dab_cv`) | 1.43 | 0.597 |
-| plaque compactness (6E10) | ln(inner mean DAB in slide thresholds / the model's morphotype cut-off, 1.53), the core's density | 0.749 | 0 |
-| | inner minus outer mean DAB of the radial profile, in slide thresholds (`s_radial_dab_contrast`), the core's contrast | 1.47 | 0.777 |
-| | share of the deposit at or above the morphotype cut-off (stored smoothed-DAB quantiles), the dense-core fraction | 5.18 | 0.197 |
-| | deposit mean DAB minus its surrounding ring's, in slide thresholds (`boundary_contrast`), the edge's sharpness | 1.39 | 0.717 |
+| tau maturity (AT8) | ln(soma DAB 90th percentile / the model's mature cut-off, `mature_p90_threshold`, 0.1644 OD) | 3.07 | 0 |
+| | soma mean DAB minus its 2–10 µm ring's median, in slide thresholds (`m_normalized_contrast`) | 0.382 | 2.6 |
+| | the soma's DAB coefficient of variation: an uneven, fibrillar fill (`m_soma_dab_cv`) | 1.89 | 0.574 |
+| plaque compactness (6E10) | ln(inner mean DAB in slide thresholds / the model's morphotype cut-off, 1.763), the core's density | 0.892 | 0 |
+| | share of the deposit at or above the morphotype cut-off (stored smoothed-DAB quantiles), the dense-core fraction | 4.08 | 0.144 |
+| | deposit mean DAB minus its surrounding ring's, in slide thresholds (`boundary_contrast`), the edge's sharpness | 2.17 | 0.696 |
+
+These are the current weights and cut-offs: AT8 refitted 2026-11-20 on the network's calls, 6E10 2026-11-22. The 6E10 refit
+dropped the radial core contrast. `stainid.v2.scores` (`TAU`, `PLAQUE`) and the model bundles are the source; this table
+was brought up to date with them on 2026-11-30. The bins are `params.DEFAULTS`: 0.11 / 0.33 for maturity and 0.96 / 0.99
+for compactness. The 0.1644 OD mature cut is absolute, so across arrays it follows each array's staining: the per-array
+AD mature share follows the AT8 slide threshold (ρ 0.84). Dividing by the slide threshold over-corrects (ρ −0.66).
+Compare maturity within an array, as the study's models do (the study's new-features check, 2026-11-30).
 
 The first term of each is the feature stage 4's type rule cuts, as the log of its ratio to the active model's
 cut-off; it is 0 at the cut. The other features are centred on the study's accepted objects' medians. So an object with
