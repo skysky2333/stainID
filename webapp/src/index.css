@@ -1614,3 +1614,39 @@ button.slide-card:focus-visible { outline: 2px solid var(--accent); outline-offs
 .core-map.slide-map { overflow: hidden; background: #ffffff; border-radius: 4px; }
 .slide-map-picture { position: absolute; max-width: none; pointer-events: none; user-select: none; }
 .slide-map .core-tile-other { background: rgb(255 255 255 / 55%); }
+
+/* the Results page's written reports (measures/Report.tsx): contents on the left, the document as readable text */
+.report-picker { margin-bottom: 12px; }
+.report-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.report-layout.with-toc { grid-template-columns: 220px minmax(0, 1fr); }
+.report-toc { position: sticky; top: 12px; align-self: start; max-height: calc(100vh - 24px); overflow: auto; display: flex; flex-direction: column; gap: 2px; padding-right: 8px; border-right: 1px solid var(--border); }
+.report-toc-head { text-transform: uppercase; letter-spacing: 0.05em; font-size: 11px; margin-bottom: 4px; }
+.report-toc-item { text-align: left; white-space: normal; color: var(--text-secondary); font-size: 12.5px; line-height: 1.35; padding: 3px 0; }
+.report-toc-item.level-3 { padding-left: 12px; font-size: 12px; color: var(--text-muted); }
+.report-meta { margin: 0 0 10px; overflow-wrap: anywhere; }
+.report-body { max-width: 900px; font-size: 14px; line-height: 1.6; color: var(--text-primary); }
+.report-body h1 { font-size: 22px; margin: 0 0 12px; }
+.report-body h2 { font-size: 17px; margin: 28px 0 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+.report-body h3 { font-size: 14.5px; margin: 20px 0 6px; text-transform: none; letter-spacing: normal; color: var(--text-primary); font-weight: 650; }
+.report-body h4 { font-size: 13.5px; margin: 16px 0 4px; }
+.report-body p, .report-body ul, .report-body ol { margin: 0 0 10px; }
+.report-body ul, .report-body ol { padding-left: 22px; }
+.report-body li { margin: 2px 0; }
+.report-body p, .report-body li { overflow-wrap: anywhere; }
+.report-body li > ul, .report-body li > ol { margin: 2px 0 4px; }
+.report-body table { width: max-content; max-width: 100%; margin: 6px 0 14px; display: block; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+.report-body tr:last-child td { border-bottom: none; }
+.report-body th, .report-body td { white-space: normal; vertical-align: top; position: static; }
+.report-body code { background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; word-break: break-word; }
+.report-body pre { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow-x: auto; }
+.report-body pre code { border: none; padding: 0; }
+.report-body img { display: block; max-width: 100%; height: auto; margin: 8px 0 14px; border: 1px solid var(--border); border-radius: 6px; background: #ffffff; cursor: zoom-in; }
+.report-zoom { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 72%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; cursor: zoom-out; }
+.report-zoom img { max-width: 100%; max-height: calc(100vh - 72px); background: #ffffff; border-radius: 6px; box-shadow: 0 8px 32px rgb(0 0 0 / 40%); }
+.report-zoom-hint { color: #ffffff; opacity: 0.8; }
+.report-body blockquote { margin: 0 0 10px; padding: 4px 12px; border-left: 3px solid var(--border); color: var(--text-secondary); }
+.report-body .report-dead-link { color: inherit; }
+@media (max-width: 900px) {
+  .report-layout.with-toc { grid-template-columns: minmax(0, 1fr); }
+  .report-toc { position: static; max-height: none; border-right: none; border-bottom: 1px solid var(--border); padding: 0 0 8px; }
+}

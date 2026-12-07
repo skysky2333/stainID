@@ -35,6 +35,8 @@ imaging: {native_pixel_size_um: null, rescale: on_import, stains: {}}   # image 
 dataset: {}                  # the dataset package a project was made from (project_kinds.md)
 training: {extra_projects: []}   # other projects whose labels the models also learn from, training only (webapp.md#training-a-model)
 v2: {}                       # overrides of the v2 detection parameters (proposals, rules, outlines): pipeline_v2.md
+results:                     # written reports on the Results page, one tab per `tab` (below)
+  documents: []              # e.g. - {tab: Report, title: Where the study stands, path: docs/study_report.md}
 
 inputs:
   image_list: data/images.csv                                    # image sets and whole slides: every image, its donor and stain
@@ -65,6 +67,14 @@ outputs:
   trained_models: data/models/trained
   jobs: data/jobs
 ```
+
+**Written reports.** `results.documents` lists Markdown files of the project that the Results page shows next to its
+plots and tables. Each entry has a `path` (relative to the project folder), a `title`, and a `tab` (`Report` if left out).
+Documents that name the same tab share it, with a picker between them. The page renders CommonMark with tables, shows raw
+HTML as text, and adds a table of contents. A relative link or picture is followed only inside the project folder:
+- a picture or file opens through the server;
+- a link to another listed document opens that document;
+- anything else shows as plain text.
 
 `huggingface_home` and `plaque_cnn_dir` are exported as `HF_HOME` (offline) and
 `STAINID_PLAQUE_CNN_DIR`, and the Cellpose folder as `CELLPOSE_LOCAL_MODELS_PATH`, so no model

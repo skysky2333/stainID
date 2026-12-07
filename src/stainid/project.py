@@ -46,6 +46,10 @@ DEFAULTS: dict = {
     # Detection always runs on whole cores. The key stays for the code that reads it (the results page picks the
     # whole-core rows by it); an older value in stainid.yaml ("sampled_fields") is read and ignored (see `load_project`).
     "analysis": {"tiles": "whole_core"},
+    # Written reports on the Results page, each under a tab of its own: Markdown files of the project, as
+    # {tab, title, path} (path relative to the project folder; documents naming the same tab share it). See
+    # `stainid.api.routes.reports`.
+    "results": {"documents": []},
     # Probability a NeuN candidate or tau-neuron candidate needs to be counted. null keeps the cut-off stored in the model.
     # Random audits of accepted objects found many non-neurons at the model defaults (NeuN 0.5, AT8 0.4):
     # the study's object_acceptance_audit.md.

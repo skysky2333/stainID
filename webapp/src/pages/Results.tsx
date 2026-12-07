@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { TableInfo } from '../api'
 import { downloadUrl } from '../api'
@@ -12,11 +12,12 @@ import { MeasureView } from '../measures/MeasureView'
 import type { TableColumns } from '../measures/data'
 import { ResultsCache, mainTables, tableUrl, useShared } from '../measures/data'
 import { Choice, Waiting } from '../measures/parts'
+import type { ReportDoc } from '../measures/Report'
+import { ReportTab, reportTabs } from '../measures/Report'
 import type { MeasureFilter, TableStats } from '../measures/stats'
 import { DEFAULT_FILTER } from '../measures/stats'
 
-type Tab = 'plot' | 'numbers' | 'guide' | 'downloads'
-const TABS: [Tab, string][] = [['plot', 'Plot by group'], ['numbers', 'Table of numbers'], ['guide', 'What the measures mean'], ['downloads', 'Downloads']]
+const TABS: [string, string][] = [['plot', 'Plot by group'], ['numbers', 'Table of numbers'], ['guide', 'What the measures mean'], ['downloads', 'Downloads']]
 
 export default function Results() {
   return <ResultsCache><ResultsPage /></ResultsCache>
@@ -43,6 +44,8 @@ function ResultsPage() {
             too few pairs of cores to tell.</li>
           <li>Every measure is listed. “Significant only” and “Only show reliable measures” above the list narrow it, only while they are switched on,
             to the measures that differ between two groups or whose two cores agree well enough (the level is under Test options).</li>
+          <li>Tabs after Downloads, if the project has any, are its written reports (listed under <code>results.documents</code> in the project's
+            stainid.yaml): what the study found, in words, with its figures.</li>
         </ul>
       </HelpBox>
       <Waiting state={tables} label="Looking for results tables…">
@@ -60,7 +63,22 @@ function ResultsPage() {
 function ResultsBody({ tables }: { tables: TableInfo[] }) {
   const { donorRegion: DONOR_REGION_TABLE, core: CORE_TABLE } = mainTables(tables.map((t) => t.name))
   const [stored, setTable] = useStored('stainid.results.table', DONOR_REGION_TABLE)
-  const [tab, setTab] = useStored<Tab>('stainid.results.tab', 'plot')
+  const [storedTab, setTab] = useStored<string>('stainid.results.tab', 'plot')
+  const reports = useShared<ReportDoc[]>('/api/results/documents')
+  const docs = reports.data ?? []
+  const docTabs = reportTabs(docs)
+  const [chosenDocs, setChosenDocs] = useStored<Record<string, number>>('stainid.results.documents', {})
+  const [anchor, setAnchor] = useState('')
+  const builtIn = TABS.some(([key]) => key === storedTab)
+  const tab = builtIn || (storedTab.startsWith('doc:') && (docTabs.includes(storedTab.slice(4)) || !reports.data)) ? storedTab : 'plot'
+  const reportTab = tab.startsWith('doc:') ? tab.slice(4) : null
+  const openDoc = (id: number, at = '') => {
+    const doc = docs.find((d) => d.id === id)
+    if (!doc) return
+    setChosenDocs({ ...chosenDocs, [doc.tab]: id })
+    setTab(`doc:${doc.tab}`)
+    setAnchor(at)
+  }
   const [measure, setMeasure] = useStored('stainid.results.measure', '')
   const fallback = tables.find((t) => t.name === DONOR_REGION_TABLE) ?? tables.find((t) => t.main)!
   const table = tables.find((t) => t.name === stored) ?? fallback
@@ -71,7 +89,7 @@ function ResultsBody({ tables }: { tables: TableInfo[] }) {
 
   return (
     <div className="card results-card">
-      <div className="row results-top">
+      {!reportTab && <div className="row results-top">
         {table.name === DONOR_REGION_TABLE || table.name === CORE_TABLE ? (
           <>
             <span className="small secondary">One value per</span>
@@ -84,11 +102,22 @@ function ResultsBody({ tables }: { tables: TableInfo[] }) {
             <button className="link-btn small" onClick={() => setTable(DONOR_REGION_TABLE)}>Back to the main results</button>
           </>
         )}
-      </div>
+      </div>}
       <div className="tabs" role="tablist">
-        {TABS.map(([key, text]) => <button key={key} role="tab" aria-selected={tab === key} className={`tab${tab === key ? ' active' : ''}`} onClick={() => setTab(key)}>{text}</button>)}
+        {[...TABS, ...docTabs.map((name) => [`doc:${name}`, name] as [string, string])].map(([key, text]) => (
+          <button key={key} role="tab" aria-selected={tab === key} className={`tab${tab === key ? ' active' : ''}${key.startsWith('doc:') ? ' report-tab' : ''}`}
+            onClick={() => { setTab(key); setAnchor('') }}>{text}</button>
+        ))}
       </div>
-      {tab === 'downloads' ? <Downloads tables={tables} current={table.name} onOpen={open} /> : (
+      {reportTab ? (
+        <Waiting state={reports} label="Looking for reports…">
+          {(list) => {
+            const here = list.filter((d) => d.tab === reportTab)
+            if (!here.length) return null
+            return <ReportTab docs={here} chosen={chosenDocs[reportTab] ?? here[0].id} onChoose={(id) => openDoc(id)} onOpen={openDoc} anchor={anchor} />
+          }}
+        </Waiting>
+      ) : tab === 'downloads' ? <Downloads tables={tables} current={table.name} onOpen={open} /> : (
         <Waiting state={info} label="Reading the table…">
           {(columns) => {
             if (tab === 'numbers') return <DataTable table={table.name} info={columns} plain={!table.main} />
