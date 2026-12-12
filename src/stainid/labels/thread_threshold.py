@@ -123,11 +123,38 @@ def compute(project, tile: dict, wide: bool = False) -> dict:
             "ridge_threshold": RIDGE * float(field.threshold), "steps": steps, "seconds": round(time.time() - started, 2), **kind}
 
 
+_SIGNED: dict[str, tuple[tuple[int, int], object]] = {}  # file -> (its modification time and size, what was read from it)
+
+
+def _signed(path, read):
+    """`read(path)`, read again only when the file's modification time or size changed. `ready` is asked for every
+    AT8 field of the open sessions on each pass of the idle-time preparation (~18,000), and reading and parsing each
+    ladder and manifest every time took ~7 minutes a pass. A missing file raises `FileNotFoundError`."""
+    stat = path.stat()
+    signature = (stat.st_mtime_ns, stat.st_size)
+    kept = _SIGNED.get(str(path))
+    if kept is not None and kept[0] == signature:
+        return kept[1]
+    value = read(path)
+    _SIGNED[str(path)] = (signature, value)
+    return value
+
+
 def _stamp(project, core_id: str) -> str | None:
     from stainid.v2 import manifest  # noqa: PLC0415
 
-    made = manifest.read(project, "proposals", "AT8", str(core_id))
-    return None if made is None else f"{VERSION}:{made.get('digest', '')}"
+    def stamp_of(_path) -> str | None:
+        made = manifest.read(project, "proposals", "AT8", str(core_id))
+        return None if made is None else f"{VERSION}:{made.get('digest', '')}"
+
+    try:
+        return _signed(manifest.path(project, "proposals", "AT8", str(core_id)), stamp_of)
+    except FileNotFoundError:
+        return None
+
+
+def _saved_stamp(path) -> str | None:
+    return json.loads(path.read_text()).get("stamp")
 
 
 def _ladder_file(project, tile: dict, wide: bool):
@@ -178,7 +205,7 @@ def ready(project, tile: dict, wide: bool = False) -> bool:
         return True
     target = _ladder_file(project, tile, wide)
     try:
-        return json.loads(target.read_text()).get("stamp") == stamp
+        return _signed(target, _saved_stamp) == stamp
     except (OSError, ValueError):
         return False
 

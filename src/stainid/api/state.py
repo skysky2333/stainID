@@ -47,6 +47,9 @@ def _count(folder: Path, names) -> int:
     return sum(name in existing for name in names)
 
 
+_TILE_ROWS: dict[str, tuple[pd.DataFrame, dict[str, int]]] = {}  # project folder -> (its tiles table, row of each tile id)
+
+
 @dataclass
 class ProjectState:
     project: Project
@@ -109,10 +112,23 @@ class ProjectState:
         return _read(self.project.input("calibration"), dtype={"tma": str})
 
     def tile(self, tile_id: str) -> dict:
-        rows = self.tiles[self.tiles.tile_id == tile_id]
-        if rows.empty:
+        """One tile's row. Found through an index of the tiles table, made once per version of the table (it is shared
+        and only ever replaced, never changed in place): comparing every row took ~2 ms a call, and the idle-time
+        preparation and the session pages ask for thousands."""
+        tiles = self.tiles
+        if "tile_id" not in tiles:
             raise KeyError(tile_id)
-        return rows.iloc[0].to_dict()
+        kept = _TILE_ROWS.get(str(self.root))
+        if kept is None or kept[0] is not tiles:
+            rows: dict[str, int] = {}
+            for position, name in enumerate(tiles["tile_id"].tolist()):
+                rows.setdefault(name, position)  # the first row of an id, as before
+            kept = (tiles, rows)
+            _TILE_ROWS[str(self.root)] = kept
+        position = kept[1].get(tile_id)
+        if position is None:
+            raise KeyError(tile_id)
+        return tiles.iloc[position].to_dict()
 
     def core_image(self, core_id: str, stain: str) -> dict:
         rows = self.core_images[(self.core_images.core_id == core_id) & (self.core_images.stain == stain)]

@@ -154,9 +154,19 @@ def _cut(state: ProjectState, image, tile: dict, target: Path) -> None:
     disk_cache.write(target, out.getvalue())
 
 
+_MADE: dict[str, tuple[frozenset[str], frozenset[str]]] = {}  # fields folder -> (the listing, its tiles)
+
+
 def fields_made(state: ProjectState) -> frozenset[str]:
-    """The tiles whose field picture is made (one listing of the folder, kept a few seconds)."""
-    return frozenset(name[:-4] for name in cache.names(state.cache_dir("fields")) if name.endswith(".jpg"))
+    """The tiles whose field picture is made (one listing of the folder, kept a few seconds). The tiles are worked out
+    once per listing: the idle-time preparation asks for every session field on each pass."""
+    folder = state.cache_dir("fields")
+    names = cache.names(folder)
+    kept = _MADE.get(str(folder))
+    if kept is None or kept[0] is not names:
+        kept = (names, frozenset(name[:-4] for name in names if name.endswith(".jpg")))
+        _MADE[str(folder)] = kept
+    return kept[1]
 
 
 def field_jpegs(state: ProjectState, tile_ids, step=None, urgent: bool = False) -> int:

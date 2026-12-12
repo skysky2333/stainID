@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from stainid import palette, practice, tutorial
 from stainid.api import ahead, state, work
@@ -136,6 +137,12 @@ def create_app() -> FastAPI:
     if origins:  # a web app served from these addresses may use this server (`stainid serve --allow-origin`)
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"],
                            allow_headers=["Authorization", "Content-Type"])
+    # Answers sent gzipped when the browser accepts it: the JSON and the web app's own files shrink 5-10 times (the job
+    # list every page asks for every few seconds is ~200 kB as it is). Pictures, already gzipped answers and binary
+    # downloads go as they are.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5, exclude_content_types=(
+        *DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream", "application/pdf",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
     app.add_middleware(ProjectScope)  # outermost: every other part sees the address without the project
 
     if (STATIC / "index.html").exists():

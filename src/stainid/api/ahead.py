@@ -703,8 +703,10 @@ def run_once(stop_after: float | None = None, quiet_look: bool = True) -> int:
     signature, planned, looked = _signature(), time.monotonic(), -1e9  # a quiet look before the first unit
     full: dict[str, bool] = {}
     for unit in _units(plans):
-        if signature != _signature() or _REPLAN.is_set() or time.monotonic() - planned > PLAN_SECONDS or (stop_after and made >= stop_after):
-            break  # people opened another field: plan again
+        # people opened another field, or the plan is old: plan again. An old plan only once this pass has made something,
+        # so a pass whose looks alone outlast PLAN_SECONDS cannot start over forever without reaching its end.
+        if signature != _signature() or _REPLAN.is_set() or (made and time.monotonic() - planned > PLAN_SECONDS) or (stop_after and made >= stop_after):
+            break
         try:
             if done(unit):
                 continue
