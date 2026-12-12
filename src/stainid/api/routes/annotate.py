@@ -380,7 +380,9 @@ def _labels_overview() -> dict:
         meta = sessions.meta(root(), name)
         here = session_labels(meta)
         extra = {"simple_classes": simple.counts(here, meta["stain"], simple.of(state.project, meta["stain"]))} if rounds.is_simple(meta) else {}
-        listed.append({**{k: v for k, v in meta.items() if k != "fields"}, **session_progress(meta, here), "link": annotate_path(name),
+        # not the field lists (a round's `scope` is all its fields again: ~1.2 MB over a study's sessions, which the Labels
+        # page asked for every 10 s); the page shows counts (`session_progress`)
+        listed.append({**{k: v for k, v in meta.items() if k not in ("fields", "scope")}, **session_progress(meta, here), "link": annotate_path(name),
                        "kind_title": sessions.kind_title(meta), "label_set": sessions.label_set_only(meta), **extra})
     reference = labels[sessions.session_of(labels) == sessions.REFERENCE]
     objects = reference[reference.task == "class"]
